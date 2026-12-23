@@ -2374,6 +2374,17 @@ html, body {
   font-size: 0.84rem;
 }
 
+/* ---------- Footer ---------- */
+.site-footer {
+  margin-top: 40px;
+  padding-top: 18px;
+  border-top: 1px solid rgba(0, 212, 255, 0.16);
+  text-align: center;
+  font-size: 0.78rem;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+}
+
 /* ---------- Responsive & Reduced Motion ---------- */
 @media (max-width: 860px) {
   .setup-grid, .results-grid {
