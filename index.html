@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Coding Chaos — Interactive Coding &amp; Systems Quiz</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Ambient photo + animated circuit vortex background -->
+  <div class="bg-photo" aria-hidden="true"></div>
+  <div class="bg-vignette" aria-hidden="true"></div>
+  <canvas id="circuit-canvas" aria-hidden="true"></canvas>
+
+  <div class="app-shell">
+    <!-- Top Brand Bar -->
+    <header class="topbar">
+      <div class="brand" id="brand-home" role="button" tabindex="0" title="Return to Setup">
+        <div class="brand-orb">
+          <span class="orb-ring"></span>
+          <span class="orb-core"></span>
+        </div>
+        <div class="brand-text">
+          <span class="brand-title">CODING <span class="accent">CHAOS</span></span>
+          <span class="brand-sub">Interactive Coding &amp; Systems Trainer</span>
+        </div>
+      </div>
+      <div class="topbar-meta">
+        <span class="syllabus-pill">Years 7–10 · Code &amp; Logic</span>
+        <button type="button" class="btn-signin" id="open-signin-btn">
+          <span class="signin-dot"></span>
+          <span>Sign In</span>
+        </button>
+        <button type="button" class="profile-chip hidden" id="profile-chip-btn" title="Manage Player Profile">
+          <span class="profile-avatar" id="profile-avatar">A</span>
+          <span class="profile-info">
+            <span class="profile-username" id="profile-username">Player</span>
+            <span class="profile-provider" id="profile-provider">Email</span>
+          </span>
+        </button>
+      </div>
+    </header>
+
+    <!-- ==================== VIEW 1: SETUP SCREEN ==================== -->
+    <main id="view-setup" class="view active">
+      <section class="hero-card">
+        <div class="hero-badge">INTERACTIVE QUIZ TRAINER</div>
+        <h1>Master Coding &amp; Systems <span class="glow-text">Through Code &amp; Logic</span></h1>
+        <p class="hero-desc">
+          Answer concept questions, <strong>add missing code</strong> to complete real tasks, and
+          <strong>remove buggy or insecure lines</strong> across six core computing focus areas.
+        </p>
+      </section>
+
+      <div class="setup-grid">
+        <!-- Stage Selection -->
+        <section class="panel panel-wide">
+          <div class="panel-header">
+            <span class="panel-step">01</span>
+            <h2>Select Your Stage</h2>
+          </div>
+          <div class="stage-grid" id="stage-selector" role="radiogroup" aria-label="Stage Level">
+            <button type="button" class="stage-card active" data-stage="4">
+              <div class="stage-card-top">
+                <span class="stage-title">Stage 4</span>
+                <span class="stage-years-pill">Years 7–8</span>
+              </div>
+              <span class="stage-desc">Start at Year 7 · Master all Year 7 topics (1000/1000) to unlock Year 8</span>
+            </button>
+            <button type="button" class="stage-card" data-stage="5">
+              <div class="stage-card-top">
+                <span class="stage-title">Stage 5</span>
+                <span class="stage-years-pill">Years 9–10</span>
+              </div>
+              <span class="stage-desc">Start at Year 9 · Master all Year 9 topics (1000/1000) to unlock Year 10</span>
+            </button>
+          </div>
+          <div class="stage-status-banner" id="stage-status-banner">
+            <div class="stage-track" id="stage-track"></div>
+            <div class="stage-status-text" id="stage-status-text"></div>
+          </div>
+        </section>
+
+        <!-- Syllabus Topics -->
+        <section class="panel panel-wide">
+          <div class="panel-header panel-header-between">
+            <div class="panel-header-left">
+              <span class="panel-step">02</span>
+              <h2>Choose Syllabus Topics</h2>
+            </div>
+            <button type="button" class="btn-ghost btn-sm" id="toggle-all-topics">All Topics Selected</button>
+          </div>
+          <div class="topics-grid" id="topics-selector">
+            <!-- Populated dynamically from TOPICS -->
+          </div>
+        </section>
+
+        <!-- Difficulty Mode -->
+        <section class="panel panel-wide">
+          <div class="panel-header">
+            <span class="panel-step">03</span>
+            <h2>Select Difficulty Mode</h2>
+          </div>
+          <div class="difficulty-grid" id="difficulty-selector" role="radiogroup" aria-label="Difficulty Mode">
+            <button type="button" class="diff-card" data-difficulty="simple">
+              <span class="diff-title">Simple</span>
+              <span class="diff-desc">Foundational concepts &amp; guided syntax</span>
+            </button>
+            <button type="button" class="diff-card" data-difficulty="standard">
+              <span class="diff-title">Standard</span>
+              <span class="diff-desc">Core Stage 4/5 coding &amp; problem solving</span>
+            </button>
+            <button type="button" class="diff-card" data-difficulty="advanced">
+              <span class="diff-title">Advanced</span>
+              <span class="diff-desc">Complex algorithms, OOP, SQL &amp; security</span>
+            </button>
+            <button type="button" class="diff-card" data-difficulty="mixed">
+              <span class="diff-title">Mixed</span>
+              <span class="diff-desc">Balanced rotation across all three tiers</span>
+            </button>
+            <button type="button" class="diff-card active dynamic-card" data-difficulty="dynamic">
+              <span class="diff-badge">ADAPTIVE</span>
+              <span class="diff-title">Dynamic</span>
+              <span class="diff-desc">Levels up after 2 right in a row; eases down after 2 wrong</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Quiz Length -->
+        <section class="panel panel-wide">
+          <div class="panel-header">
+            <span class="panel-step">04</span>
+            <h2>Quiz Length</h2>
+          </div>
+          <div class="chip-group" id="length-selector" role="radiogroup" aria-label="Quiz Length">
+            <button type="button" class="chip" data-length="5"><span class="chip-main">5</span><span class="chip-sub">Quick</span></button>
+            <button type="button" class="chip active" data-length="10"><span class="chip-main">10</span><span class="chip-sub">Standard</span></button>
+            <button type="button" class="chip" data-length="15"><span class="chip-main">15</span><span class="chip-sub">Extended</span></button>
+            <button type="button" class="chip" data-length="20"><span class="chip-main">20</span><span class="chip-sub">Deep Dive</span></button>
+          </div>
+        </section>
+      </div>
+
+      <div class="launch-bar">
+        <div class="launch-info" id="launch-summary">
+          Ready: 10 questions · Dynamic difficulty · Year 7 · All 6 Topics
+        </div>
+        <button type="button" class="btn-primary btn-lg" id="start-quiz-btn">
+          <span>Initialize Quiz</span>
+          <span class="btn-arrow">→</span>
+        </button>
+      </div>
+    </main>
+
+    <!-- ==================== VIEW 2: QUIZ ARENA ==================== -->
+    <main id="view-quiz" class="view">
+      <!-- Dynamic Difficulty Toast -->
+      <div id="dynamic-toast" class="dynamic-toast" role="status" aria-live="polite"></div>
+
+      <!-- HUD -->
+      <section class="hud-bar">
+        <div class="hud-left">
+          <button type="button" class="btn-ghost btn-sm" id="quit-quiz-btn">← Setup</button>
+          <div class="hud-progress-wrap">
+            <div class="hud-progress-meta">
+              <span id="hud-q-counter">Question 1 / 10</span>
+              <span id="hud-score">Score: 0</span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" id="hud-progress-fill" style="width: 0%"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="hud-right">
+          <div class="hud-stat" title="Current Correct Streak">
+            <span class="hud-label">STREAK</span>
+            <span class="hud-value" id="hud-streak">0</span>
+          </div>
+          <div class="hud-stat hud-diff-stat" id="hud-diff-box">
+            <span class="hud-label" id="hud-diff-label">DIFFICULTY</span>
+            <div class="hud-diff-row">
+              <span class="diff-pill" id="hud-diff-pill">Standard</span>
+              <div class="dynamic-pips" id="dynamic-pips" title="Adaptive streak progress"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Question Container -->
+      <div class="question-stage">
+        <!-- Between-Question Transition Overlay -->
+        <div id="question-transition" class="q-transition hidden" aria-hidden="true">
+          <div class="q-trans-ring"></div>
+          <div class="q-trans-ring q-trans-ring-2"></div>
+          <div class="q-trans-scanline"></div>
+          <div class="q-trans-badge">
+            <span class="q-trans-icon" id="q-trans-icon">⚡</span>
+            <span class="q-trans-text" id="q-trans-text">CIRCUIT LOCKED</span>
+          </div>
+        </div>
+
+        <article class="question-card" id="question-card">
+        <div class="q-meta-row">
+          <span class="meta-tag tag-topic" id="q-topic-tag">Topic</span>
+          <span class="meta-tag tag-type" id="q-type-tag">Challenge</span>
+          <span class="meta-tag tag-diff" id="q-diff-tag">Standard</span>
+          <span class="meta-tag tag-lang hidden" id="q-lang-tag">Python</span>
+          <span class="meta-tag tag-ai hidden" id="q-ai-tag">✦ AI Generated</span>
+          <span class="meta-tag tag-attempts hidden" id="q-attempts-tag">2 attempts</span>
+        </div>
+
+        <h2 class="q-prompt" id="q-prompt">Loading question...</h2>
+
+        <!-- Interactive Area (MCQ / Add Code / Remove Code) -->
+        <div id="q-interactive" class="q-interactive"></div>
+
+        <!-- Hint Box -->
+        <div id="hint-box" class="hint-box hidden">
+          <span class="hint-label">HINT</span>
+          <p id="hint-text"></p>
+        </div>
+
+        <!-- Action Row -->
+        <div class="q-actions">
+          <div class="q-actions-left">
+            <button type="button" class="btn-ghost" id="hint-btn">Show Hint</button>
+            <button type="button" class="btn-ghost hidden" id="reset-code-btn">Reset Code</button>
+            <button type="button" class="btn-ghost hidden" id="toggle-remove-mode-btn">Switch to Text Editor</button>
+          </div>
+          <div class="q-actions-right">
+            <button type="button" class="btn-primary" id="submit-answer-btn">Check Answer</button>
+            <button type="button" class="btn-primary hidden" id="next-question-btn">Next Question →</button>
+          </div>
+        </div>
+
+        <!-- Feedback Panel -->
+        <section id="feedback-panel" class="feedback-panel hidden" aria-live="polite">
+          <div class="feedback-header">
+            <span class="feedback-icon" id="feedback-icon"></span>
+            <strong id="feedback-title"></strong>
+          </div>
+          <p id="feedback-message" class="feedback-message"></p>
+          <p id="feedback-explanation" class="feedback-explanation"></p>
+          <div id="feedback-solution-wrap" class="solution-wrap hidden">
+            <div class="solution-header">Model Solution</div>
+            <pre class="solution-code"><code id="feedback-solution-code"></code></pre>
+          </div>
+        </section>
+      </article>
+      </div>
+    </main>
+
+    <!-- ==================== VIEW 3: RESULTS SCREEN ==================== -->
+    <main id="view-results" class="view">
+      <section class="results-hero panel">
+        <div class="results-gauge-wrap">
+          <svg class="vortex-gauge" viewBox="0 0 160 160" aria-hidden="true">
+            <defs>
+              <linearGradient id="cyberGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#00e5ff" />
+                <stop offset="100%" stop-color="#0066ff" />
+              </linearGradient>
+            </defs>
+            <circle class="gauge-bg" cx="80" cy="80" r="66" />
+            <circle class="gauge-fill" id="results-gauge-circle" cx="80" cy="80" r="66" />
+          </svg>
+          <div class="gauge-center">
+            <span class="gauge-percent" id="res-accuracy">0%</span>
+            <span class="gauge-sub">ACCURACY</span>
+          </div>
+        </div>
+
+        <div class="results-summary-text">
+          <span class="hero-badge" id="res-rank">CIRCUIT INITIATE</span>
+          <h2>Session Complete</h2>
+          <p class="res-stats-line" id="res-stats-line"></p>
+          <p class="res-note hidden" id="res-supplement-note">
+            Note: Some questions were supplemented from adjacent year levels to match your requested quiz length.
+          </p>
+          <div class="results-cta-row">
+            <button type="button" class="btn-primary" id="copy-summary-btn">Copy Summary</button>
+            <button type="button" class="btn-ghost" id="download-csv-btn">Download CSV Report</button>
+            <button type="button" class="btn-ghost" id="retry-same-btn">Run Same Setup Again</button>
+            <button type="button" class="btn-ghost" id="back-to-setup-btn">Configure New Quiz</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Adaptive Trajectory (shown when Dynamic or Mixed) -->
+      <section class="panel hidden" id="trajectory-panel">
+        <div class="panel-header">
+          <span class="panel-step">ADAPTIVE</span>
+          <h2>Difficulty Progression</h2>
+        </div>
+        <div id="trajectory-chart" class="trajectory-chart"></div>
+      </section>
+
+      <!-- Session Skill Gains -->
+      <section class="panel hidden" id="res-skills-panel">
+        <div class="panel-header panel-header-between">
+          <div class="panel-header-left">
+            <span class="panel-step">CIRCUIT CORE</span>
+            <h2>Skill Mastery Matrix (0 – 1000)</h2>
+          </div>
+          <span class="skills-scale-label" id="res-stage-badge">Stage 4 · Year 7</span>
+        </div>
+        <div id="res-promotion-callout" class="promotion-callout hidden"></div>
+        <div class="mastery-layout">
+          <div id="res-radar-wrap" class="radar-wrap"></div>
+          <div id="res-skills-list" class="chip-nodes-grid"></div>
+        </div>
+      </section>
+
+      <!-- Breakdown Grid -->
+      <div class="results-grid">
+        <section class="panel">
+          <div class="panel-header">
+            <span class="panel-step">TOPICS</span>
+            <h2>Performance by Focus Area</h2>
+          </div>
+          <div id="res-topic-breakdown" class="breakdown-list"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <span class="panel-step">FORMATS</span>
+            <h2>Performance by Challenge Type</h2>
+          </div>
+          <div id="res-type-breakdown" class="breakdown-list"></div>
+        </section>
+      </div>
+
+      <!-- Detailed Question Review -->
+      <section class="panel">
+        <div class="panel-header panel-header-between">
+          <div class="panel-header-left">
+            <span class="panel-step">REVIEW</span>
+            <h2>Question-by-Question Review</h2>
+          </div>
+          <button type="button" class="btn-ghost btn-sm" id="filter-wrong-btn">Show Missed Only</button>
+        </div>
+        <div id="res-review-list" class="review-list"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ==================== SIGN IN / PROFILE MODAL ==================== -->
+  <div id="signin-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="signin-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <span class="panel-step">PLAYER ACCESS</span>
+          <h2 id="signin-modal-title">Sign In to Coding Chaos</h2>
+        </div>
+        <button type="button" class="modal-close" id="close-signin-btn" aria-label="Close Sign In Modal">✕</button>
+      </div>
+
+      <p class="modal-sub">Choose your sign-in method and pick a player username for your quiz profile and score reports.</p>
+
+      <!-- Profile Skill Levels (shown when signed in) -->
+      <section id="profile-skills-section" class="profile-skills-section hidden">
+        <div class="profile-skills-head">
+          <span class="panel-step">SKILL MATRIX</span>
+          <span class="skills-scale-label" id="profile-stage-pill">Stage 4 · Year 7</span>
+        </div>
+        <div id="profile-radar-wrap" class="radar-wrap radar-wrap-compact"></div>
+        <div id="profile-skills-list" class="chip-nodes-grid chip-nodes-compact"></div>
+      </section>
+
+      <!-- Provider Picker -->
+      <div class="provider-list" role="radiogroup" aria-label="Sign-in Provider">
+        <button type="button" class="provider-btn active" data-provider="gmail">
+          <svg class="provider-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#EA4335" d="M12 11v3.6h5.1c-.2 1.3-1.5 3.8-5.1 3.8-3.1 0-5.6-2.6-5.6-5.7S8.9 7 12 7c1.8 0 2.9.8 3.6 1.4l2.5-2.4C16.5 4.5 14.5 3.6 12 3.6 7.4 3.6 3.6 7.4 3.6 12s3.8 8.4 8.4 8.4c4.9 0 8.1-3.4 8.1-8.2 0-.6-.1-1-.2-1.2H12z"/>
+          </svg>
+          <span>Continue with Gmail</span>
+        </button>
+
+        <button type="button" class="provider-btn" data-provider="apple">
+          <svg class="provider-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="currentColor" d="M16.9 12.6c0-2.1 1.7-3.1 1.8-3.2-1-1.4-2.5-1.6-3-1.7-1.3-.1-2.5.8-3.1.8-.7 0-1.7-.7-2.8-.7-1.4 0-2.8.8-3.5 2.1-1.5 2.6-.4 6.5 1.1 8.6.7 1 1.6 2.2 2.7 2.1 1.1 0 1.5-.7 2.8-.7 1.3 0 1.7.7 2.8.7 1.2 0 1.9-1 2.6-2.1.8-1.2 1.2-2.4 1.2-2.4-.1 0-2.6-1-2.6-3.5zM14.7 6.3c.6-.7 1-1.7.9-2.7-.9 0-1.9.6-2.5 1.3-.5.6-1 1.6-.9 2.6 1 .1 1.9-.5 2.5-1.2z"/>
+          </svg>
+          <span>Continue with Apple</span>
+        </button>
+
+        <button type="button" class="provider-btn" data-provider="email">
+          <svg class="provider-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="currentColor" d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4-8 5-8-5V6l8 5 8-5v2z"/>
+          </svg>
+          <span>Sign in with Email</span>
+        </button>
+      </div>
+
+      <!-- Auth Form -->
+      <form id="signin-form" class="signin-form" novalidate>
+        <div class="form-field">
+          <label for="signin-email-input" id="signin-email-label">Gmail Address</label>
+          <input
+            type="email"
+            id="signin-email-input"
+            class="student-name-input"
+            placeholder="alex@gmail.com"
+            required
+          />
+        </div>
+
+        <div class="form-field">
+          <label for="signin-username-input">Player Username</label>
+          <input
+            type="text"
+            id="signin-username-input"
+            class="student-name-input"
+            placeholder="e.g. CyberAlex"
+            maxlength="32"
+            required
+          />
+        </div>
+
+        <div class="form-field">
+          <label>Stage</label>
+          <div class="profile-stage-group" id="profile-stage-selector" role="radiogroup" aria-label="Profile Stage">
+            <button type="button" class="profile-year-btn active" data-profile-stage="4">Stage 4 (Years 7–8)</button>
+            <button type="button" class="profile-year-btn" data-profile-stage="5">Stage 5 (Years 9–10)</button>
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label for="signin-password-input" id="signin-password-label">Password <span class="optional-tag" id="signin-password-hint">(min. 8 characters)</span></label>
+          <div class="password-input-wrap">
+            <input
+              type="password"
+              id="signin-password-input"
+              class="student-name-input"
+              placeholder="Enter password (8+ characters)"
+              minlength="8"
+              autocomplete="new-password"
+              required
+            />
+            <button type="button" class="password-toggle-btn" id="toggle-password-btn" aria-label="Show password">Show</button>
+          </div>
+        </div>
+
+        <p id="signin-error" class="signin-error hidden"></p>
+
+        <div class="modal-actions">
+          <button type="button" class="btn-ghost hidden" id="signout-btn">Sign Out</button>
+          <button type="submit" class="btn-primary" id="signin-submit-btn">Save &amp; Sign In</button>
+        </div>
+      </form>
+      <p class="modal-footnote">Saved locally in this browser for classroom practice.</p>
+    </div>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
