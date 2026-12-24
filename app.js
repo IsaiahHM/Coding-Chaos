@@ -118,19 +118,11 @@ const els = {
   // Quiz HUD & card
   dynamicToast: document.getElementById('dynamic-toast'),
   quitQuizBtn: document.getElementById('quit-quiz-btn'),
+  hudQLeft: document.getElementById('hud-q-left'),
   hudQCounter: document.getElementById('hud-q-counter'),
   hudScore: document.getElementById('hud-score'),
   hudProgressFill: document.getElementById('hud-progress-fill'),
-  hudStreak: document.getElementById('hud-streak'),
-  hudDiffLabel: document.getElementById('hud-diff-label'),
-  hudDiffPill: document.getElementById('hud-diff-pill'),
-  dynamicPips: document.getElementById('dynamic-pips'),
 
-  qTopicTag: document.getElementById('q-topic-tag'),
-  qTypeTag: document.getElementById('q-type-tag'),
-  qDiffTag: document.getElementById('q-diff-tag'),
-  qLangTag: document.getElementById('q-lang-tag'),
-  qAiTag: document.getElementById('q-ai-tag'),
   qAttemptsTag: document.getElementById('q-attempts-tag'),
   qPrompt: document.getElementById('q-prompt'),
   qInteractive: document.getElementById('q-interactive'),
@@ -925,44 +917,23 @@ function startQuiz() {
   loadNextQuestion();
 }
 
-function updateHud(question) {
+function updateHud() {
   const total = session.config.length;
+  const remaining = Math.max(0, total - session.currentIndex);
   const currentNum = Math.min(session.currentIndex + 1, total);
   const progressPct = (session.currentIndex / total) * 100;
+
+  if (remaining === 0) {
+    els.hudQLeft.textContent = 'Quiz Complete!';
+  } else if (remaining === 1) {
+    els.hudQLeft.textContent = '1 Question Left';
+  } else {
+    els.hudQLeft.textContent = `${remaining} Questions Left`;
+  }
 
   els.hudQCounter.textContent = `Question ${currentNum} / ${total}`;
   els.hudScore.textContent = `Score: ${session.score}`;
   els.hudProgressFill.style.width = `${progressPct}%`;
-  els.hudStreak.textContent = `${session.streak}`;
-
-  const activeDiff =
-    session.config.difficultyMode === 'dynamic'
-      ? session.currentDifficulty
-      : question
-        ? question.difficulty
-        : session.currentDifficulty;
-
-  els.hudDiffLabel.textContent =
-    session.config.difficultyMode === 'dynamic'
-      ? 'DYNAMIC TIER'
-      : session.config.difficultyMode === 'mixed'
-        ? 'MIXED TIER'
-        : 'DIFFICULTY';
-
-  els.hudDiffPill.textContent = capitalize(activeDiff);
-  els.hudDiffPill.className = `diff-pill ${activeDiff}`;
-
-  // Dynamic adaptive streak pips
-  els.dynamicPips.innerHTML = '';
-  if (session.config.difficultyMode === 'dynamic') {
-    for (let i = 0; i < 2; i++) {
-      const pip = document.createElement('span');
-      pip.className = 'pip';
-      if (session.consecutiveCorrect > i) pip.classList.add('up');
-      else if (session.consecutiveWrong > i) pip.classList.add('down');
-      els.dynamicPips.appendChild(pip);
-    }
-  }
 }
 
 function loadNextQuestion() {
@@ -978,31 +949,13 @@ function loadNextQuestion() {
   removedLineIndices = new Set();
   removeTextMode = false;
 
-  updateHud(q);
+  updateHud();
 
-  // Badges
-  const topic = getTopicById(q.topic);
-  els.qTopicTag.textContent = topic.shortName;
-  els.qTypeTag.textContent = formatTypeLabel(q.type);
-  els.qDiffTag.textContent = capitalize(q.difficulty);
-  els.qDiffTag.className = `meta-tag tag-diff ${q.difficulty}`;
-
+  // Only show attempts remaining above the question prompt
   const maxAttempts = session.getMaxAttempts(q);
-  if (maxAttempts > 1) {
-    els.qAttemptsTag.textContent = `${maxAttempts} attempts`;
-    els.qAttemptsTag.className = 'meta-tag tag-attempts';
-  } else {
-    els.qAttemptsTag.className = 'meta-tag tag-attempts hidden';
-  }
-
-  if (q.language) {
-    els.qLangTag.textContent = q.language;
-    els.qLangTag.classList.remove('hidden');
-  } else {
-    els.qLangTag.classList.add('hidden');
-  }
-
-  els.qAiTag.classList.toggle('hidden', !q.aiGenerated);
+  els.qAttemptsTag.textContent =
+    maxAttempts === 1 ? '1 attempt left' : `${maxAttempts} attempts left`;
+  els.qAttemptsTag.className = 'meta-tag tag-attempts';
 
   els.qPrompt.innerHTML = formatRichText(q.prompt);
 
@@ -1271,8 +1224,9 @@ function handleSubmitAnswer() {
     els.feedbackSolutionWrap.classList.add('hidden');
   }
 
-  // Update HUD & Dynamic toast
-  updateHud(q);
+  // Update HUD & attempts pill
+  els.qAttemptsTag.textContent = '0 attempts left';
+  updateHud();
   els.hudProgressFill.style.width = `${(session.currentIndex / session.config.length) * 100}%`;
   if (record.dynamicShift) {
     showDynamicToast(record.dynamicShift);

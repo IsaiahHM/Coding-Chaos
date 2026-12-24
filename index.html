@@ -162,38 +162,23 @@
       <div id="dynamic-toast" class="dynamic-toast" role="status" aria-live="polite"></div>
 
       <!-- HUD -->
-      <section class="hud-bar">
-        <div class="hud-left">
-          <button type="button" class="btn-ghost btn-sm" id="quit-quiz-btn">← Setup</button>
-          <div class="hud-progress-wrap">
-            <div class="hud-progress-meta">
-              <span id="hud-q-counter">Question 1 / 10</span>
-              <span id="hud-score">Score: 0</span>
-            </div>
-            <div class="progress-track">
-              <div class="progress-fill" id="hud-progress-fill" style="width: 0%"></div>
-            </div>
-          </div>
-        </div>
-
-        <div class="hud-right">
-          <div class="hud-stat" title="Current Correct Streak">
-            <span class="hud-label">STREAK</span>
-            <span class="hud-value" id="hud-streak">0</span>
-          </div>
-          <div class="hud-stat hud-diff-stat" id="hud-diff-box">
-            <span class="hud-label" id="hud-diff-label">DIFFICULTY</span>
-            <div class="hud-diff-row">
-              <span class="diff-pill" id="hud-diff-pill">Standard</span>
-              <div class="dynamic-pips" id="dynamic-pips" title="Adaptive streak progress"></div>
-            </div>
-          </div>
-        </div>
+      <section class="hud-bar hud-bar-compact">
+        <button type="button" class="btn-ghost btn-sm" id="quit-quiz-btn">← Setup</button>
+        <span class="hud-score-pill" id="hud-score">Score: 0</span>
       </section>
 
-      <!-- Live Robot Battle Stage Above Question -->
+      <!-- Live Robot Battle Stage Above Question (with integrated Questions Left bar) -->
       <section class="battle-stage-frame battle-stage-quiz">
         <canvas id="quiz-battle-canvas" class="battle-canvas" aria-label="Live coding battle arena"></canvas>
+        <div class="battle-footer-hud">
+          <div class="battle-footer-meta">
+            <span id="hud-q-left">10 Questions Left</span>
+            <span id="hud-q-counter">Question 1 / 10</span>
+          </div>
+          <div class="battle-progress-track">
+            <div class="progress-fill" id="hud-progress-fill" style="width: 0%"></div>
+          </div>
+        </div>
       </section>
 
       <!-- Question Container -->
@@ -210,13 +195,8 @@
         </div>
 
         <article class="question-card" id="question-card">
-        <div class="q-meta-row">
-          <span class="meta-tag tag-topic" id="q-topic-tag">Topic</span>
-          <span class="meta-tag tag-type" id="q-type-tag">Challenge</span>
-          <span class="meta-tag tag-diff" id="q-diff-tag">Standard</span>
-          <span class="meta-tag tag-lang hidden" id="q-lang-tag">Python</span>
-          <span class="meta-tag tag-ai hidden" id="q-ai-tag">✦ Live Generated</span>
-          <span class="meta-tag tag-attempts hidden" id="q-attempts-tag">2 attempts</span>
+        <div class="q-meta-row q-meta-row-clean">
+          <span class="meta-tag tag-attempts" id="q-attempts-tag">1 attempt</span>
         </div>
 
         <h2 class="q-prompt" id="q-prompt">Loading question...</h2>
