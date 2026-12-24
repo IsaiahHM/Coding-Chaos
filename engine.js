@@ -170,6 +170,7 @@ export class QuizSession {
     this.usedIds = new Set();
     this.seenRegistry = loadSeenRegistry();
     this.aiGeneratedCount = 0;
+    this.formatRotation = shuffle(['mcq', 'add-code', 'remove-code']);
     this.results = [];
     this.currentIndex = 0;
     this.score = 0;
@@ -279,43 +280,17 @@ export class QuizSession {
     const allowedTopics = this.getAllowedTopicIds();
     const randomTopic = allowedTopics[Math.floor(Math.random() * allowedTopics.length)];
     const effectiveDiff = targetDiff || 'standard';
+    const preferredType = this.formatRotation[this.currentIndex % this.formatRotation.length];
 
-    let picked = null;
-
-    // Blend live AI-synthesized unique questions (~55%) with unseen curated questions,
-    // and automatically synthesize a brand-new unique question whenever curated items are exhausted.
-    const preferAiNow = Math.random() < 0.55;
-
-    if (preferAiNow) {
-      picked = generateUniqueQuestion({
-        topic: randomTopic,
-        difficulty: effectiveDiff,
-        year: Number(this.config.year) || 7,
-        seenFingerprints: this.seenRegistry
-      });
-    }
-
-    if (!picked) {
-      // Try unseen curated questions matching exact year + topic + difficulty
-      picked = this.pickFromList(this.pool.exact, targetDiff);
-      if (!picked) {
-        picked = this.pickFromList(this.pool.sameTopicType, targetDiff);
-        if (picked) this.supplementedNote = true;
-      }
-      if (!picked) {
-        picked = this.pickFromList(this.pool.exact, null);
-      }
-    }
-
-    // Guaranteed unique AI fallback — never repeats a previously seen question!
-    if (!picked) {
-      picked = generateUniqueQuestion({
-        topic: randomTopic,
-        difficulty: effectiveDiff,
-        year: Number(this.config.year) || 7,
-        seenFingerprints: this.seenRegistry
-      });
-    }
+    // 100% Procedural Random Generator — synthesizes fresh, syllabus-aligned,
+    // non-repeating questions on the fly across all 3 formats!
+    const picked = generateUniqueQuestion({
+      topic: randomTopic,
+      difficulty: effectiveDiff,
+      year: Number(this.config.year) || 7,
+      preferredType,
+      seenFingerprints: this.seenRegistry
+    });
 
     if (!picked) {
       this.currentQuestion = null;

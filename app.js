@@ -795,7 +795,7 @@ function renderTopicCards() {
     btn.innerHTML = `
       <span class="topic-strand">${escapeHtml(topic.strand)}</span>
       <span class="topic-name">${escapeHtml(topic.name)}</span>
-      <span class="topic-count">${count} questions</span>
+      <span class="topic-count">∞ dynamic questions</span>
     `;
     btn.addEventListener('click', () => {
       if (setupState.selectedTopics.has(topic.id)) {
@@ -828,7 +828,7 @@ function updateLaunchSummary() {
       : topicCount === 1
         ? getTopicById([...setupState.selectedTopics][0]).shortName
         : `${topicCount} Topics`;
-  els.launchSummary.textContent = `Ready: ${setupState.length} unique questions · ${diffLabel} · ${stageLabel} · ${topicLabel} · ✦ AI Generator`;
+  els.launchSummary.textContent = `Ready: ${setupState.length} unique questions · ${diffLabel} · ${stageLabel} · ${topicLabel} · ✦ Procedural Generator`;
 }
 
 function initSetupListeners() {
