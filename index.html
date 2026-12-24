@@ -51,6 +51,9 @@
           Answer concept questions, <strong>add missing code</strong> to complete real tasks, and
           <strong>remove buggy or insecure lines</strong> across six core computing focus areas.
         </p>
+        <div class="battle-stage-frame battle-stage-setup">
+          <canvas id="setup-battle-canvas" class="battle-canvas" aria-label="Coder controlling a good robot fighting an evil robot"></canvas>
+        </div>
       </section>
 
       <div class="setup-grid">
@@ -188,6 +191,11 @@
         </div>
       </section>
 
+      <!-- Live Robot Battle Stage Above Question -->
+      <section class="battle-stage-frame battle-stage-quiz">
+        <canvas id="quiz-battle-canvas" class="battle-canvas" aria-label="Live coding battle arena"></canvas>
+      </section>
+
       <!-- Question Container -->
       <div class="question-stage">
         <!-- Between-Question Transition Overlay -->
@@ -254,6 +262,11 @@
 
     <!-- ==================== VIEW 3: RESULTS SCREEN ==================== -->
     <main id="view-results" class="view">
+      <!-- KO Finale Battle Stage -->
+      <section class="battle-stage-frame battle-stage-results">
+        <canvas id="results-battle-canvas" class="battle-canvas" aria-label="Quiz finale KO battle animation"></canvas>
+      </section>
+
       <section class="results-hero panel">
         <div class="results-gauge-wrap">
           <svg class="vortex-gauge" viewBox="0 0 160 160" aria-hidden="true">

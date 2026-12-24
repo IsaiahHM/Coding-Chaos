@@ -7,6 +7,7 @@ import {
   getSkillRank,
   evaluateStageProgress
 } from './engine.js';
+import { BattleArena } from './battle.js';
 
 const NAME_KEY = 'circuitcore_student_name';
 const USER_KEY = 'circuitcore_user_v1';
@@ -50,6 +51,7 @@ let lastQuestionWasCorrect = null;
 let isTransitioning = false;
 let sessionSkillDeltas = {};
 let sessionPromotionMessage = '';
+let battleArenas = null;
 
 let session = null;
 let currentSubmitted = false;
@@ -98,6 +100,10 @@ const els = {
   questionTransition: document.getElementById('question-transition'),
   qTransIcon: document.getElementById('q-trans-icon'),
   qTransText: document.getElementById('q-trans-text'),
+
+  setupBattleCanvas: document.getElementById('setup-battle-canvas'),
+  quizBattleCanvas: document.getElementById('quiz-battle-canvas'),
+  resultsBattleCanvas: document.getElementById('results-battle-canvas'),
 
   stageSelector: document.getElementById('stage-selector'),
   stageTrack: document.getElementById('stage-track'),
@@ -201,10 +207,29 @@ function capitalize(str) {
   return str ? str.charAt(0).toUpperCase() + str.slice(1) : '';
 }
 
+function initBattleArenas() {
+  battleArenas = {
+    setup: new BattleArena(els.setupBattleCanvas, { mode: 'idle', height: 195 }),
+    quiz: new BattleArena(els.quizBattleCanvas, { mode: 'quiz', height: 176 }),
+    results: new BattleArena(els.resultsBattleCanvas, { mode: 'results', height: 205 })
+  };
+  battleArenas.setup.start();
+}
+
 function switchView(name) {
   Object.entries(views).forEach(([key, el]) => {
     el.classList.toggle('active', key === name);
   });
+  if (battleArenas) {
+    Object.entries(battleArenas).forEach(([key, arena]) => {
+      if (key === name) {
+        arena.start();
+        requestAnimationFrame(() => arena.resize());
+      } else {
+        arena.stop();
+      }
+    });
+  }
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
@@ -893,6 +918,9 @@ function startQuiz() {
     length: setupState.length
   });
 
+  if (battleArenas) {
+    battleArenas.quiz.resetCombat();
+  }
   switchView('quiz');
   loadNextQuestion();
 }
@@ -1191,6 +1219,16 @@ function handleSubmitAnswer() {
   sessionSkillDeltas[q.topic] = (sessionSkillDeltas[q.topic] || 0) + delta;
   updateProfileSkill(q.topic, delta);
 
+  // Trigger Robot Battle punch/kick animation above the question!
+  if (battleArenas && battleArenas.quiz) {
+    const totalQ = Math.max(1, session.config.length);
+    const wrongCount = session.results.length - session.score;
+    const evilHp = Math.max(8, Math.round(100 - (session.score / totalQ) * 92));
+    const goodHp = Math.max(8, Math.round(100 - (wrongCount / totalQ) * 92));
+    battleArenas.quiz.setHp(goodHp, evilHp);
+    battleArenas.quiz.triggerHit(record.isCorrect ? 'good' : 'evil');
+  }
+
   // Reveal visual highlights on interactive elements
   if (q.type === 'mcq') {
     els.qInteractive.querySelectorAll('.mcq-option').forEach((btn, idx) => {
@@ -1352,6 +1390,18 @@ function renderResults() {
   showWrongOnly = false;
   els.filterWrongBtn.textContent = 'Show Missed Only';
   els.copySummaryBtn.textContent = 'Copy Summary';
+
+  // Launch Results KO Finale Animation (>= 50%: Good Robot KOs Evil Robot; < 50%: Opposite!)
+  if (battleArenas && battleArenas.results) {
+    battleArenas.results.resetCombat();
+    const won = summary.accuracy >= 50;
+    battleArenas.results.setHp(won ? 75 : 22, won ? 22 : 75);
+    setTimeout(() => {
+      if (views.results.classList.contains('active')) {
+        battleArenas.results.triggerKO(won ? 'good' : 'evil');
+      }
+    }, 220);
+  }
 
   // Gauge animation (circumference = 2 * pi * 66 = 414.69)
   const circumference = 414.69;
@@ -1597,4 +1647,5 @@ applyStageSelection(setupState.stage);
 initSetupListeners();
 initQuizListeners();
 initResultsListeners();
+initBattleArenas();
 initCircuitCanvas();
