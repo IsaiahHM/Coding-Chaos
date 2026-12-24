@@ -102,7 +102,8 @@ export class BattleArena {
     this.action = null;
     this.koWinner = null; // 'good' | 'evil' | null
     this.koTumbleT = 0;
-    this.moveCycle = 0;
+    this.lastMove = null;
+    this.beamState = null; // { kind: 'laser'|'orbital', x1, y1, x2, y2, color, coreColor, power }
     this.shake = 0;
     this.hitFlash = 0;
     this.bannerText = '';
@@ -162,6 +163,7 @@ export class BattleArena {
     this.action = null;
     this.koWinner = null;
     this.koTumbleT = 0;
+    this.beamState = null;
     this.particles = [];
     this.trails = [];
     this.bannerText = '';
@@ -176,15 +178,17 @@ export class BattleArena {
   }
 
   triggerHit(attacker) {
-    const moves = ['cross', 'highkick', 'uppercut', 'jumpkick'];
-    const kind = moves[this.moveCycle % moves.length];
-    this.moveCycle += 1;
+    // 5 distinct regular attacks chosen at random (avoiding immediate back-to-back repeat)
+    const regularMoves = ['cross', 'uppercut', 'highkick', 'jumpkick', 'laser'];
+    const pool = regularMoves.filter((m) => m !== this.lastMove);
+    const kind = pool[Math.floor(Math.random() * pool.length)];
+    this.lastMove = kind;
 
     this.action = {
       kind,
       attacker,
       t: 0,
-      duration: 1.05,
+      duration: kind === 'laser' ? 1.15 : 1.05,
       impacted: false
     };
 
@@ -196,16 +200,22 @@ export class BattleArena {
   }
 
   triggerKO(winner) {
+    // 3 special KO-only finisher moves chosen at random at the end of a quiz!
+    const koMoves = ['ko-orbital', 'ko-meteor', 'ko-barrage'];
+    const kind = koMoves[Math.floor(Math.random() * koMoves.length)];
+
     this.koWinner = null;
     this.koTumbleT = 0;
+    this.beamState = null;
     this.particles = [];
     this.trails = [];
     this.action = {
-      kind: 'ko',
+      kind,
       attacker: winner,
       t: 0,
-      duration: 1.75,
-      impacted: false
+      duration: 1.95,
+      impacted: false,
+      barrageHits: 0
     };
     if (winner === 'good') {
       for (let i = 0; i < 12; i++) {
@@ -292,47 +302,98 @@ export class BattleArena {
       if (this.packets[i].p >= 1) this.packets.splice(i, 1);
     }
 
+    this.beamState = null;
+
     if (this.action) {
       const prevP = this.action.t / this.action.duration;
       this.action.t += dt;
       const p = this.action.t / this.action.duration;
-      const impactAt = this.action.kind === 'ko' ? 0.46 : 0.40;
+      const isKo = this.action.kind.startsWith('ko-');
+      const impactAt = this.action.kind === 'ko-barrage' ? 0.62 : isKo ? 0.50 : 0.40;
+      const { goodX, evilX, groundY } = this.getLayout();
+      const isGood = this.action.attacker === 'good';
+      const srcX = isGood ? goodX : evilX;
+      const targetX = isGood ? evilX - 10 : goodX + 10;
+      const targetY = groundY - 56;
 
-      // Dash kickoff dust
-      if (prevP < 0.24 && p >= 0.24) {
-        const { goodX, evilX, groundY } = this.getLayout();
-        if (this.action.attacker === 'good') this.spawnDust(goodX, groundY, 1);
-        else this.spawnDust(evilX, groundY, -1);
+      // Dash kickoff dust for melee moves
+      if (prevP < 0.24 && p >= 0.24 && this.action.kind !== 'laser' && this.action.kind !== 'ko-orbital') {
+        this.spawnDust(srcX, groundY, isGood ? 1 : -1);
+      }
+
+      // Active beam FX for Core Laser Beam (regular #5) and Orbital Ion Cannon (KO #1)
+      if (this.action.kind === 'laser' && p >= 0.32 && p <= 0.78) {
+        const power = Math.sin(((p - 0.32) / 0.46) * Math.PI);
+        this.beamState = {
+          kind: 'laser',
+          x1: srcX + (isGood ? 14 : -14),
+          y1: groundY - 68,
+          x2: targetX,
+          y2: groundY - 64,
+          color: isGood ? '#00e5ff' : '#ff3b6b',
+          coreColor: '#ffffff',
+          power
+        };
+      } else if (this.action.kind === 'ko-orbital' && p >= 0.42 && p <= 0.88) {
+        const power = Math.sin(((p - 0.42) / 0.46) * Math.PI);
+        this.beamState = {
+          kind: 'orbital',
+          x1: targetX,
+          y1: 0,
+          x2: targetX,
+          y2: groundY,
+          color: isGood ? '#00e5ff' : '#ff3b6b',
+          coreColor: '#ffffff',
+          power
+        };
+      }
+
+      // Overdrive Finisher Rush (KO #3): rapid combo sparks before final KO!
+      if (this.action.kind === 'ko-barrage' && p >= 0.28 && p < 0.60) {
+        const stepIdx = Math.floor((p - 0.28) / 0.11);
+        if (stepIdx > (this.action.barrageHits || 0)) {
+          this.action.barrageHits = stepIdx;
+          this.shake = 6;
+          this.spawnExplosion(
+            targetX + (Math.random() - 0.5) * 18,
+            targetY + (Math.random() - 0.5) * 16,
+            isGood ? '#00e5ff' : '#ff3b6b',
+            isGood ? '#00f5a0' : '#ffbe3b',
+            18,
+            false
+          );
+        }
       }
 
       if (!this.action.impacted && p >= impactAt) {
         this.action.impacted = true;
-        const { goodX, evilX, groundY } = this.getLayout();
-        const isGood = this.action.attacker === 'good';
-        const targetX = isGood ? evilX - 10 : goodX + 10;
-        const targetY = groundY - 56;
 
-        if (this.action.kind === 'ko') {
-          this.shake = 16;
-          this.hitFlash = 0.35;
+        if (isKo) {
+          this.shake = 18;
+          this.hitFlash = 0.4;
+          const koNames = {
+            'ko-orbital': 'ORBITAL ION CANNON K.O.!',
+            'ko-meteor': 'METEOR DIVE SLAM K.O.!',
+            'ko-barrage': 'OVERDRIVE RUSH K.O.!'
+          };
           if (isGood) {
             this.evilHp = 0;
             this.koWinner = 'good';
             this.koTumbleT = 0;
-            this.spawnExplosion(targetX, targetY, '#00e5ff', '#ff9f1c', 70, true);
-            this.spawnExplosion(targetX + 14, targetY - 12, '#ff4d79', '#ffffff', 38, true);
-            this.bannerText = 'K.O.! EVIL MECH DESTROYED!';
+            this.spawnExplosion(targetX, targetY, '#00e5ff', '#ff9f1c', 75, true);
+            this.spawnExplosion(targetX + 14, targetY - 12, '#ff4d79', '#ffffff', 42, true);
+            this.bannerText = `⚡ ${koNames[this.action.kind]}`;
             this.bannerColor = '#00f5a0';
-            this.bannerTimer = 4.2;
+            this.bannerTimer = 4.5;
           } else {
             this.goodHp = 0;
             this.koWinner = 'evil';
             this.koTumbleT = 0;
-            this.spawnExplosion(targetX, targetY, '#ff4d79', '#ff9f1c', 70, true);
-            this.spawnExplosion(targetX - 12, targetY - 12, '#a855f7', '#ffffff', 38, true);
-            this.bannerText = 'K.O.! GOOD MECH DOWN!';
+            this.spawnExplosion(targetX, targetY, '#ff4d79', '#ff9f1c', 75, true);
+            this.spawnExplosion(targetX - 12, targetY - 12, '#a855f7', '#ffffff', 42, true);
+            this.bannerText = `💥 ENEMY ${koNames[this.action.kind]}`;
             this.bannerColor = '#ff4d79';
-            this.bannerTimer = 4.2;
+            this.bannerTimer = 4.5;
           }
         } else {
           this.shake = 8;
@@ -341,7 +402,8 @@ export class BattleArena {
             cross: 'HYPER CROSS PUNCH!',
             uppercut: 'PLASMA UPPERCUT!',
             highkick: 'CYCLONE HIGH KICK!',
-            jumpkick: 'FLYING THRUSTER KICK!'
+            jumpkick: 'FLYING THRUSTER KICK!',
+            laser: 'CORE LASER BEAM!'
           };
           this.spawnExplosion(
             targetX,
@@ -497,6 +559,11 @@ export class BattleArena {
     this.drawArticulatedMech(ctx, 'good', goodState, groundY);
     this.drawArticulatedMech(ctx, 'evil', evilState, groundY);
 
+    // ---- ENERGY BEAMS (Core Laser Beam & Orbital Ion Cannon KO) ----
+    if (this.beamState) {
+      this.drawEnergyBeam(ctx, this.beamState);
+    }
+
     // Brief impact flash overlay
     if (this.hitFlash > 0.01) {
       ctx.fillStyle = `rgba(255, 255, 255, ${this.hitFlash * 0.25})`;
@@ -584,14 +651,87 @@ export class BattleArena {
 
     if (isAttacker) {
       state.move = move;
-      const isJump = move === 'jumpkick' || move === 'ko';
+      const isRanged = move === 'laser' || move === 'ko-orbital';
+      const isJump = move === 'jumpkick';
+      const isMeteor = move === 'ko-meteor';
+      const isBarrage = move === 'ko-barrage';
 
-      if (p < 0.26) {
+      if (isMeteor) {
+        // KO Special #2: Rocket high into the air, then Meteor Dive Slam!
+        if (p < 0.30) {
+          const ap = easeOutCubic(p / 0.30);
+          state.pose = 'windup';
+          state.x = baseX + dir * (gap * 0.35 * ap);
+          state.yOffset = -68 * ap;
+          state.lean = -0.25 * ap;
+          state.strikePower = ap;
+        } else if (p < 0.56) {
+          const dp = easeInOutQuad((p - 0.30) / 0.26);
+          state.pose = 'strike';
+          state.x = baseX + dir * (gap * (0.35 + 0.65 * dp));
+          state.yOffset = -68 * (1 - dp);
+          state.lean = 0.42 * dp;
+          state.strikePower = dp;
+        } else {
+          const rp = easeInOutQuad((p - 0.56) / 0.44);
+          state.pose = 'recover';
+          state.x = baseX + dir * (gap * (1 - rp));
+          state.yOffset = -Math.sin(rp * Math.PI) * 14;
+          state.lean = 0.25 * (1 - rp);
+          state.strikePower = 1 - rp;
+        }
+      } else if (isBarrage) {
+        // KO Special #3: Overdrive 3-hit combo rush -> mega uppercut!
+        if (p < 0.22) {
+          const wp = easeInOutQuad(p / 0.22);
+          state.pose = 'windup';
+          state.x = baseX - dir * (12 * wp);
+          state.yOffset = 8 * wp;
+          state.lean = -0.24 * wp;
+          state.strikePower = wp;
+        } else if (p < 0.68) {
+          const bp = (p - 0.22) / 0.46;
+          state.pose = 'strike';
+          state.x = baseX + dir * (gap * Math.min(1, bp * 2.8));
+          state.yOffset = bp > 0.72 ? -18 * Math.sin(((bp - 0.72) / 0.28) * Math.PI) : 0;
+          state.lean = 0.26;
+          state.strikePower = bp;
+        } else {
+          const rp = easeInOutQuad((p - 0.68) / 0.32);
+          state.pose = 'recover';
+          state.x = baseX + dir * (gap * (1 - rp));
+          state.yOffset = -Math.sin(rp * Math.PI) * 10;
+          state.lean = 0.2 * (1 - rp);
+          state.strikePower = 1 - rp;
+        }
+      } else if (isRanged) {
+        // Regular #5 (Core Laser Beam) & KO Special #1 (Orbital Ion Cannon)
+        if (p < 0.32) {
+          const wp = easeInOutQuad(p / 0.32);
+          state.pose = 'windup';
+          state.x = baseX - dir * (6 * wp);
+          state.yOffset = 5 * wp;
+          state.lean = -0.18 * wp;
+          state.strikePower = wp;
+        } else if (p < 0.78) {
+          state.pose = 'strike';
+          state.x = baseX - dir * 6;
+          state.yOffset = 2;
+          state.lean = move === 'ko-orbital' ? -0.12 : 0.14;
+          state.strikePower = 1;
+        } else {
+          const rp = easeInOutQuad((p - 0.78) / 0.22);
+          state.pose = 'recover';
+          state.x = baseX - dir * (6 * (1 - rp));
+          state.lean = 0;
+          state.strikePower = 1 - rp;
+        }
+      } else if (p < 0.26) {
         // Phase 1: Anticipation wind-up crouch
         const wp = easeInOutQuad(p / 0.26);
         state.pose = 'windup';
         state.x = baseX - dir * (10 * wp);
-        state.yOffset = 7 * wp; // Crouch down
+        state.yOffset = 7 * wp;
         state.lean = -0.22 * wp;
         state.strikePower = wp;
       } else if (p < 0.52) {
@@ -599,7 +739,7 @@ export class BattleArena {
         const sp = easeOutCubic((p - 0.26) / 0.26);
         state.pose = 'strike';
         state.x = baseX + dir * (gap * sp);
-        state.yOffset = isJump ? -Math.sin(sp * Math.PI) * 34 : -Math.sin(sp * Math.PI) * 6;
+        state.yOffset = isJump ? -Math.sin(sp * Math.PI) * 38 : -Math.sin(sp * Math.PI) * 6;
         state.lean = (move === 'uppercut' ? -0.1 : 0.28) * sp;
         state.strikePower = sp;
       } else {
@@ -613,7 +753,8 @@ export class BattleArena {
       }
     } else if (this.action.impacted) {
       // Defender recoil whiplash
-      const impactAt = move === 'ko' ? 0.46 : 0.40;
+      const isKo = move.startsWith('ko-');
+      const impactAt = move === 'ko-barrage' ? 0.62 : isKo ? 0.50 : 0.40;
       const hp = clamp((p - impactAt) / (1 - impactAt), 0, 1);
       const recoil = Math.sin(hp * Math.PI);
       state.pose = 'hurt';
@@ -918,8 +1059,32 @@ export class BattleArena {
     let strikeGlowFoot = false;
 
     if (state.pose === 'windup') {
-      if (state.move === 'highkick' || state.move === 'jumpkick' || state.move === 'ko') {
-        // Coil front leg up & pull arms back for huge kick/KO!
+      if (state.move === 'laser') {
+        // Open chest wide to charge Core Laser Beam
+        frontSh = 2.35;
+        frontElb = 1.65;
+        backSh = 2.55;
+        backElb = 1.9;
+        frontHip = 0.95;
+        frontKnee = 1.65;
+      } else if (state.move === 'ko-orbital') {
+        // Raise both arms skyward summoning the Orbital Ion Cannon
+        frontSh = -1.25;
+        frontElb = -1.55;
+        backSh = -1.95;
+        backElb = -1.6;
+      } else if (state.move === 'ko-meteor') {
+        // Airborne comet dive charge
+        frontSh = -2.2;
+        frontElb = -1.4;
+        backSh = -2.4;
+        backElb = -1.6;
+        frontHip = 0.6;
+        frontKnee = 2.1;
+        backHip = 1.8;
+        backKnee = 2.6;
+      } else if (state.move === 'highkick' || state.move === 'jumpkick') {
+        // Coil front leg up & pull arms back for huge kick!
         frontHip = 0.25 - p * 0.35;
         frontKnee = 2.25;
         backHip = 1.95;
@@ -929,7 +1094,7 @@ export class BattleArena {
         backSh = 2.2;
         backElb = 1.4;
       } else {
-        // Cock front/back fist far behind shoulder for punch/uppercut
+        // Cock front/back fist far behind shoulder for punch/uppercut/barrage
         frontSh = 2.55;
         frontElb = 1.85;
         backSh = 0.6;
@@ -958,7 +1123,42 @@ export class BattleArena {
         frontHip = 1.05;
         frontKnee = 1.35;
         strikeGlowFist = true;
-      } else if (state.move === 'highkick' || state.move === 'jumpkick' || state.move === 'ko') {
+      } else if (state.move === 'laser') {
+        // Brace stance firing Core Laser Beam
+        frontSh = 2.15;
+        frontElb = 1.4;
+        backSh = 2.4;
+        backElb = 1.8;
+        frontHip = 0.95;
+        frontKnee = 1.55;
+      } else if (state.move === 'ko-orbital') {
+        // Command pose pointing toward target as Orbital Beam strikes!
+        frontSh = -0.15;
+        frontElb = -0.1;
+        backSh = -1.8;
+        backElb = -1.5;
+        strikeGlowFist = true;
+      } else if (state.move === 'ko-meteor') {
+        // Double-fist Meteor Dive Slam downward!
+        frontSh = 0.35;
+        frontElb = 0.45;
+        backSh = 0.25;
+        backElb = 0.35;
+        frontHip = 0.85;
+        frontKnee = 1.95;
+        strikeGlowFist = true;
+      } else if (state.move === 'ko-barrage') {
+        // Rapid alternating combo: punch -> kick -> mega uppercut!
+        const phase = Math.floor(p * 6) % 3;
+        if (phase === 0) {
+          frontSh = -0.08; frontElb = -0.04; strikeGlowFist = true;
+        } else if (phase === 1) {
+          torsoAngle = -Math.PI / 2 - 0.25;
+          frontHip = -0.28; frontKnee = -0.2; strikeGlowFoot = true;
+        } else {
+          frontSh = -0.7; frontElb = -1.3; strikeGlowFist = true;
+        }
+      } else if (state.move === 'highkick' || state.move === 'jumpkick') {
         // Explosive extended high/flying kick!
         torsoAngle = -Math.PI / 2 - 0.32;
         frontHip = -0.32;
@@ -1201,6 +1401,49 @@ export class BattleArena {
       });
     }
 
+    ctx.restore();
+  }
+
+  drawEnergyBeam(ctx, beam) {
+    const p = clamp(beam.power, 0, 1);
+    const outerW = (beam.kind === 'orbital' ? 38 : 16) * p;
+    const innerW = (beam.kind === 'orbital' ? 16 : 6) * p;
+    if (outerW < 1) return;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    // Outer plasma glow
+    ctx.strokeStyle = beam.color;
+    ctx.globalAlpha = 0.38 * p;
+    ctx.lineWidth = outerW * 1.4;
+    ctx.beginPath();
+    ctx.moveTo(beam.x1, beam.y1);
+    ctx.lineTo(beam.x2, beam.y2);
+    ctx.stroke();
+
+    // Mid beam
+    ctx.globalAlpha = 0.85 * p;
+    ctx.lineWidth = outerW * 0.72;
+    ctx.beginPath();
+    ctx.moveTo(beam.x1, beam.y1);
+    ctx.lineTo(beam.x2, beam.y2);
+    ctx.stroke();
+
+    // White-hot core
+    ctx.strokeStyle = beam.coreColor;
+    ctx.globalAlpha = 0.95 * p;
+    ctx.lineWidth = innerW;
+    ctx.beginPath();
+    ctx.moveTo(beam.x1, beam.y1);
+    ctx.lineTo(beam.x2, beam.y2);
+    ctx.stroke();
+
+    // Impact bloom
+    ctx.fillStyle = beam.color;
+    ctx.globalAlpha = 0.55 * p;
+    ctx.beginPath();
+    ctx.arc(beam.x2, beam.y2, outerW * 0.9, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   }
 
