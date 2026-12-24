@@ -113,6 +113,7 @@ export class BattleArena {
     this.particles = [];
     this.packets = [];
     this.trails = [];
+    this.projectiles = [];
     this.lastFrame = performance.now();
 
     this.resize();
@@ -166,6 +167,7 @@ export class BattleArena {
     this.beamState = null;
     this.particles = [];
     this.trails = [];
+    this.projectiles = [];
     this.bannerText = '';
     this.bannerTimer = 0;
     this.shake = 0;
@@ -178,8 +180,19 @@ export class BattleArena {
   }
 
   triggerHit(attacker) {
-    // 5 distinct regular attacks chosen at random (avoiding immediate back-to-back repeat)
-    const regularMoves = ['cross', 'uppercut', 'highkick', 'jumpkick', 'laser'];
+    // 10 distinct regular attacks chosen at random (avoiding immediate back-to-back repeat)
+    const regularMoves = [
+      'cross',
+      'uppercut',
+      'highkick',
+      'jumpkick',
+      'laser',
+      'lowsweep',
+      'spinblade',
+      'shockslam',
+      'doublejab',
+      'shoulderbash'
+    ];
     const pool = regularMoves.filter((m) => m !== this.lastMove);
     const kind = pool[Math.floor(Math.random() * pool.length)];
     this.lastMove = kind;
@@ -188,8 +201,10 @@ export class BattleArena {
       kind,
       attacker,
       t: 0,
-      duration: kind === 'laser' ? 1.15 : 1.05,
-      impacted: false
+      duration: kind === 'laser' || kind === 'spinblade' || kind === 'shockslam' ? 1.15 : 1.05,
+      impacted: false,
+      fired: false,
+      jabSecond: false
     };
 
     if (attacker === 'good') {
@@ -316,9 +331,62 @@ export class BattleArena {
       const targetX = isGood ? evilX - 10 : goodX + 10;
       const targetY = groundY - 56;
 
+      const isRangedKind =
+        this.action.kind === 'laser' ||
+        this.action.kind === 'ko-orbital' ||
+        this.action.kind === 'spinblade' ||
+        this.action.kind === 'shockslam';
+
       // Dash kickoff dust for melee moves
-      if (prevP < 0.24 && p >= 0.24 && this.action.kind !== 'laser' && this.action.kind !== 'ko-orbital') {
+      if (prevP < 0.24 && p >= 0.24 && !isRangedKind) {
         this.spawnDust(srcX, groundY, isGood ? 1 : -1);
+      }
+
+      // Fire Plasma Energy Disc (move #7) or Ground Shockwave (move #8)
+      if (!this.action.fired && p >= 0.28) {
+        if (this.action.kind === 'spinblade') {
+          this.action.fired = true;
+          this.projectiles.push({
+            kind: 'disc',
+            x: srcX + (isGood ? 24 : -24),
+            y: groundY - 58,
+            targetX,
+            vx: (targetX - srcX) / (this.action.duration * 0.24),
+            rot: 0,
+            color: isGood ? '#00e5ff' : '#ff3b6b',
+            life: 0,
+            maxLife: this.action.duration * 0.26
+          });
+        } else if (this.action.kind === 'shockslam') {
+          this.action.fired = true;
+          this.shake = 5;
+          this.spawnDust(srcX + (isGood ? 18 : -18), groundY, isGood ? 1 : -1);
+          this.projectiles.push({
+            kind: 'wave',
+            x: srcX + (isGood ? 22 : -22),
+            y: groundY - 8,
+            targetX,
+            vx: (targetX - srcX) / (this.action.duration * 0.24),
+            rot: 0,
+            color: isGood ? '#00f5a0' : '#ff3b6b',
+            life: 0,
+            maxLife: this.action.duration * 0.26
+          });
+        }
+      }
+
+      // Twin Rapid Jab (move #9): extra first-hit spark burst right before second punch!
+      if (this.action.kind === 'doublejab' && !this.action.jabSecond && p >= 0.30) {
+        this.action.jabSecond = true;
+        this.shake = 4;
+        this.spawnExplosion(
+          targetX,
+          targetY - 6,
+          isGood ? '#00e5ff' : '#ff3b6b',
+          isGood ? '#00f5a0' : '#ffbe3b',
+          14,
+          false
+        );
       }
 
       // Active beam FX for Core Laser Beam (regular #5) and Orbital Ion Cannon (KO #1)
@@ -403,7 +471,12 @@ export class BattleArena {
             uppercut: 'PLASMA UPPERCUT!',
             highkick: 'CYCLONE HIGH KICK!',
             jumpkick: 'FLYING THRUSTER KICK!',
-            laser: 'CORE LASER BEAM!'
+            laser: 'CORE LASER BEAM!',
+            lowsweep: 'CYBER LOW SWEEP!',
+            spinblade: 'PLASMA ENERGY DISC!',
+            shockslam: 'GROUND SHOCKWAVE SLAM!',
+            doublejab: 'TWIN RAPID JAB!',
+            shoulderbash: 'TURBO SHOULDER RAM!'
           };
           this.spawnExplosion(
             targetX,
@@ -465,6 +538,17 @@ export class BattleArena {
       this.trails[i].life += dt;
       if (this.trails[i].life >= this.trails[i].maxLife) {
         this.trails.splice(i, 1);
+      }
+    }
+
+    // Update projectiles (Plasma Energy Disc & Ground Shockwave)
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const pr = this.projectiles[i];
+      pr.life += dt;
+      pr.x += pr.vx * dt;
+      pr.rot += dt * 22;
+      if (pr.life >= pr.maxLife) {
+        this.projectiles.splice(i, 1);
       }
     }
 
@@ -559,10 +643,11 @@ export class BattleArena {
     this.drawArticulatedMech(ctx, 'good', goodState, groundY);
     this.drawArticulatedMech(ctx, 'evil', evilState, groundY);
 
-    // ---- ENERGY BEAMS (Core Laser Beam & Orbital Ion Cannon KO) ----
+    // ---- ENERGY BEAMS & PROJECTILES ----
     if (this.beamState) {
       this.drawEnergyBeam(ctx, this.beamState);
     }
+    this.drawProjectiles(ctx);
 
     // Brief impact flash overlay
     if (this.hitFlash > 0.01) {
@@ -651,8 +736,13 @@ export class BattleArena {
 
     if (isAttacker) {
       state.move = move;
-      const isRanged = move === 'laser' || move === 'ko-orbital';
+      const isRanged =
+        move === 'laser' ||
+        move === 'ko-orbital' ||
+        move === 'spinblade' ||
+        move === 'shockslam';
       const isJump = move === 'jumpkick';
+      const isLow = move === 'lowsweep';
       const isMeteor = move === 'ko-meteor';
       const isBarrage = move === 'ko-barrage';
 
@@ -739,8 +829,17 @@ export class BattleArena {
         const sp = easeOutCubic((p - 0.26) / 0.26);
         state.pose = 'strike';
         state.x = baseX + dir * (gap * sp);
-        state.yOffset = isJump ? -Math.sin(sp * Math.PI) * 38 : -Math.sin(sp * Math.PI) * 6;
-        state.lean = (move === 'uppercut' ? -0.1 : 0.28) * sp;
+        state.yOffset = isJump
+          ? -Math.sin(sp * Math.PI) * 38
+          : isLow
+            ? 14 * sp
+            : -Math.sin(sp * Math.PI) * 6;
+        state.lean =
+          move === 'uppercut'
+            ? -0.1 * sp
+            : move === 'shoulderbash'
+              ? 0.42 * sp
+              : 0.28 * sp;
         state.strikePower = sp;
       } else {
         // Phase 3: Follow-through & hop back to guard
@@ -1083,7 +1182,25 @@ export class BattleArena {
         frontKnee = 2.1;
         backHip = 1.8;
         backKnee = 2.6;
-      } else if (state.move === 'highkick' || state.move === 'jumpkick') {
+      } else if (state.move === 'shockslam') {
+        // Wind-up: raise both fists high before slamming the ground!
+        frontSh = -1.35;
+        frontElb = -1.55;
+        backSh = -1.8;
+        backElb = -1.6;
+      } else if (state.move === 'spinblade') {
+        // Wind-up: pull throwing arm across chest
+        frontSh = 2.4;
+        frontElb = 1.9;
+      } else if (state.move === 'shoulderbash') {
+        // Wind-up: crouch forward with arms tucked tight
+        frontSh = 1.65;
+        frontElb = 0.35;
+        backSh = 2.2;
+        backElb = 1.5;
+        frontHip = 0.9;
+        frontKnee = 1.85;
+      } else if (state.move === 'highkick' || state.move === 'jumpkick' || state.move === 'lowsweep') {
         // Coil front leg up & pull arms back for huge kick!
         frontHip = 0.25 - p * 0.35;
         frontKnee = 2.25;
@@ -1158,6 +1275,56 @@ export class BattleArena {
         } else {
           frontSh = -0.7; frontElb = -1.3; strikeGlowFist = true;
         }
+      } else if (state.move === 'lowsweep') {
+        // Drop low & sweep front armored leg flat across the floor!
+        torsoAngle = -Math.PI / 2 - 0.15;
+        frontHip = 0.28;
+        frontKnee = 0.18;
+        backHip = 2.1;
+        backKnee = 2.7;
+        frontSh = 1.4;
+        frontElb = 0.8;
+        strikeGlowFoot = true;
+      } else if (state.move === 'spinblade') {
+        // Wide follow-through throw pose!
+        frontSh = -0.1;
+        frontElb = -0.05;
+        backSh = 2.5;
+        backElb = 1.9;
+        strikeGlowFist = true;
+      } else if (state.move === 'shockslam') {
+        // Both fists slammed down into the arena floor!
+        torsoAngle = -Math.PI / 2 + 0.48;
+        frontSh = 0.82;
+        frontElb = 0.92;
+        backSh = 0.95;
+        backElb = 1.05;
+        frontHip = 0.95;
+        frontKnee = 1.85;
+        strikeGlowFist = true;
+      } else if (state.move === 'doublejab') {
+        // Snappy alternating 1-2 twin punch!
+        const second = p > 0.5;
+        if (second) {
+          frontSh = -0.06; frontElb = -0.02;
+          backSh = 1.8; backElb = 0.9;
+        } else {
+          backSh = -0.08; backElb = -0.04;
+          frontSh = 1.6; frontElb = 0.4;
+        }
+        strikeGlowFist = true;
+      } else if (state.move === 'shoulderbash') {
+        // Armored shoulder charge forward!
+        torsoAngle = -Math.PI / 2 + 0.45;
+        frontSh = 1.45;
+        frontElb = 0.15;
+        backSh = 2.4;
+        backElb = 1.9;
+        frontHip = 0.85;
+        frontKnee = 1.5;
+        backHip = 2.35;
+        backKnee = 2.25;
+        strikeGlowFist = true;
       } else if (state.move === 'highkick' || state.move === 'jumpkick') {
         // Explosive extended high/flying kick!
         torsoAngle = -Math.PI / 2 - 0.32;
@@ -1445,6 +1612,46 @@ export class BattleArena {
     ctx.arc(beam.x2, beam.y2, outerW * 0.9, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
+  }
+
+  drawProjectiles(ctx) {
+    for (const pr of this.projectiles) {
+      ctx.save();
+      if (pr.kind === 'disc') {
+        ctx.translate(pr.x, pr.y);
+        ctx.rotate(pr.rot);
+        ctx.strokeStyle = pr.color;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, 12, 0, Math.PI * 2);
+        ctx.stroke();
+        // Spinning plasma blades
+        for (let b = 0; b < 4; b++) {
+          const a = (b * Math.PI) / 2;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * 4, Math.sin(a) * 4);
+          ctx.lineTo(Math.cos(a + 0.35) * 16, Math.sin(a + 0.35) * 16);
+          ctx.stroke();
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (pr.kind === 'wave') {
+        // Surging ground shockwave crescent
+        ctx.strokeStyle = pr.color;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(pr.x, pr.y + 4, 18, Math.PI * 1.15, Math.PI * 1.85);
+        ctx.stroke();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(pr.x, pr.y + 6, 12, Math.PI * 1.2, Math.PI * 1.8);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
   }
 
   drawTrails(ctx) {
