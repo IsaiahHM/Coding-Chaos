@@ -1,15 +1,88 @@
 /**
- * Coding Chaos — Cyber-Coder & Robot Battle Arena Canvas Engine
- * Split-screen animation:
- *   Left (~38%): Cyber coder typing on glowing monitors, beaming cyan control signals.
- *   Right (~62%): Good Robot (cyan, coder-controlled) vs Evil Robot (crimson/violet).
- *
- * Modes & Triggers:
- *   - 'idle' (Start screen): Coder types, signals flow, robots spar/bob dynamically.
- *   - 'quiz' (Above question): Idle stance + triggerHit('good' | 'evil') for big punch/kick!
- *   - 'ko-good' (Results >= 50%): Good robot delivers mega KO -> Evil robot explodes & lies defeated!
- *   - 'ko-evil' (Results < 50%): Evil robot delivers mega KO -> Good robot explodes & lies defeated!
+ * Coding Chaos — Multi-Jointed Cyber-Coder & Mech Battle Arena
+ * Features:
+ *   - Articulated multi-joint skeleton (pelvis, waist, chest, neck, head,
+ *     shoulders, elbows, wrists/fists, hips, knees, ankles/boots) for both
+ *     robots and the cyber coder.
+ *   - 3-phase dynamic combat choreography:
+ *       1) Wind-up / anticipation crouch + energy charge
+ *       2) Explosive dash + full-extension punch / uppercut / flying kick + motion arc trail
+ *       3) Impact recoil, hit-flash, sparks, and guard recovery
+ *   - Full KO explosion finale where the losing mech tumbles and lies defeated.
  */
+
+function lerp(a, b, t) {
+  return a + (b - a) * t;
+}
+
+function clamp(v, min, max) {
+  return Math.max(min, Math.min(max, v));
+}
+
+function easeOutCubic(t) {
+  return 1 - Math.pow(1 - clamp(t, 0, 1), 3);
+}
+
+function easeInOutQuad(t) {
+  const c = clamp(t, 0, 1);
+  return c < 0.5 ? 2 * c * c : 1 - Math.pow(-2 * c + 2, 2) / 2;
+}
+
+/**
+ * Computes 2-segment articulated limb joint positions from a root point,
+ * upper angle (radians), and lower angle (radians).
+ */
+function fkLimb(rx, ry, len1, ang1, len2, ang2) {
+  const mx = rx + Math.cos(ang1) * len1;
+  const my = ry + Math.sin(ang1) * len1;
+  const ex = mx + Math.cos(ang2) * len2;
+  const ey = my + Math.sin(ang2) * len2;
+  return { rx, ry, mx, my, ex, ey };
+}
+
+/**
+ * Draws a tapered armored segment between (x1, y1) and (x2, y2).
+ */
+function drawArmoredSegment(ctx, x1, y1, x2, y2, w1, w2, fill, stroke, highlight = null) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len;
+  const ny = dx / len;
+
+  ctx.beginPath();
+  ctx.moveTo(x1 + nx * w1, y1 + ny * w1);
+  ctx.lineTo(x2 + nx * w2, y2 + ny * w2);
+  ctx.lineTo(x2 - nx * w2, y2 - ny * w2);
+  ctx.lineTo(x1 - nx * w1, y1 - ny * w1);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+  }
+  if (highlight) {
+    ctx.beginPath();
+    ctx.moveTo(x1 + nx * (w1 * 0.4), y1 + ny * (w1 * 0.4));
+    ctx.lineTo(x2 + nx * (w2 * 0.4), y2 + ny * (w2 * 0.4));
+    ctx.strokeStyle = highlight;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
+}
+
+function drawJointPin(ctx, x, y, r, outerColor, coreColor) {
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = outerColor;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(x, y, r * 0.48, 0, Math.PI * 2);
+  ctx.fillStyle = coreColor;
+  ctx.fill();
+}
 
 export class BattleArena {
   constructor(canvas, options = {}) {
@@ -25,18 +98,20 @@ export class BattleArena {
     this.goodHp = 100;
     this.evilHp = 100;
 
-    // Active combat action state
-    this.action = null; // { kind: 'punch'|'kick'|'ko', attacker: 'good'|'evil', t: 0, duration: 1.0, impacted: false }
+    // Active combat move: { kind: 'cross'|'uppercut'|'highkick'|'jumpkick'|'ko', attacker: 'good'|'evil', t, duration, impacted }
+    this.action = null;
     this.koWinner = null; // 'good' | 'evil' | null
-    this.hitToggle = false;
+    this.koTumbleT = 0;
+    this.moveCycle = 0;
     this.shake = 0;
+    this.hitFlash = 0;
     this.bannerText = '';
     this.bannerColor = '#00e5ff';
     this.bannerTimer = 0;
 
-    // Particles (sparks, explosions, smoke, code packets)
     this.particles = [];
     this.packets = [];
+    this.trails = [];
     this.lastFrame = performance.now();
 
     this.resize();
@@ -86,48 +161,55 @@ export class BattleArena {
     this.evilHp = 100;
     this.action = null;
     this.koWinner = null;
+    this.koTumbleT = 0;
     this.particles = [];
+    this.trails = [];
     this.bannerText = '';
     this.bannerTimer = 0;
     this.shake = 0;
+    this.hitFlash = 0;
   }
 
   setHp(goodPct, evilPct) {
-    this.goodHp = Math.max(0, Math.min(100, goodPct));
-    this.evilHp = Math.max(0, Math.min(100, evilPct));
+    this.goodHp = clamp(goodPct, 0, 100);
+    this.evilHp = clamp(evilPct, 0, 100);
   }
 
   triggerHit(attacker) {
-    this.hitToggle = !this.hitToggle;
-    const kind = this.hitToggle ? 'punch' : 'kick';
+    const moves = ['cross', 'highkick', 'uppercut', 'jumpkick'];
+    const kind = moves[this.moveCycle % moves.length];
+    this.moveCycle += 1;
+
     this.action = {
       kind,
       attacker,
       t: 0,
-      duration: 0.95,
+      duration: 1.05,
       impacted: false
     };
-    // Burst of control data packets from coder when good robot attacks
+
     if (attacker === 'good') {
-      for (let i = 0; i < 6; i++) {
-        this.packets.push({ p: i * 0.08, speed: 1.7 + Math.random() * 0.5, boost: true });
+      for (let i = 0; i < 7; i++) {
+        this.packets.push({ p: i * 0.07, speed: 1.9 + Math.random() * 0.5, boost: true });
       }
     }
   }
 
   triggerKO(winner) {
     this.koWinner = null;
+    this.koTumbleT = 0;
     this.particles = [];
+    this.trails = [];
     this.action = {
       kind: 'ko',
       attacker: winner,
       t: 0,
-      duration: 1.55,
+      duration: 1.75,
       impacted: false
     };
     if (winner === 'good') {
-      for (let i = 0; i < 10; i++) {
-        this.packets.push({ p: i * 0.06, speed: 2.0, boost: true });
+      for (let i = 0; i < 12; i++) {
+        this.packets.push({ p: i * 0.05, speed: 2.2, boost: true });
       }
     }
   }
@@ -135,27 +217,26 @@ export class BattleArena {
   spawnExplosion(x, y, colorA, colorB, count = 42, isMega = false) {
     for (let i = 0; i < count; i++) {
       const ang = Math.random() * Math.PI * 2;
-      const spd = (isMega ? 90 : 55) + Math.random() * (isMega ? 240 : 140);
+      const spd = (isMega ? 95 : 65) + Math.random() * (isMega ? 250 : 150);
       this.particles.push({
         x,
         y,
         vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd - (isMega ? 45 : 20),
+        vy: Math.sin(ang) * spd - (isMega ? 55 : 25),
         life: 0,
-        maxLife: (isMega ? 0.75 : 0.45) + Math.random() * 0.45,
-        size: (isMega ? 3.5 : 2) + Math.random() * (isMega ? 5.5 : 3),
+        maxLife: (isMega ? 0.8 : 0.45) + Math.random() * 0.45,
+        size: (isMega ? 3.2 : 2) + Math.random() * (isMega ? 5.2 : 3.2),
         color: Math.random() < 0.5 ? colorA : colorB,
-        gravity: isMega ? 220 : 140,
+        gravity: isMega ? 240 : 160,
         kind: 'spark'
       });
     }
-    // Shockwave ring
     this.particles.push({
       x,
       y,
       life: 0,
-      maxLife: isMega ? 0.75 : 0.42,
-      maxR: isMega ? 105 : 54,
+      maxLife: isMega ? 0.8 : 0.42,
+      maxR: isMega ? 115 : 58,
       color: colorA,
       kind: 'ring'
     });
@@ -164,10 +245,27 @@ export class BattleArena {
         x,
         y,
         life: 0,
-        maxLife: 0.95,
-        maxR: 135,
+        maxLife: 1.0,
+        maxR: 150,
         color: '#ffffff',
         kind: 'ring'
+      });
+    }
+  }
+
+  spawnDust(x, y, dir = 1) {
+    for (let i = 0; i < 6; i++) {
+      this.particles.push({
+        x: x + (Math.random() - 0.5) * 14,
+        y: y - 2,
+        vx: -dir * (30 + Math.random() * 55),
+        vy: -12 - Math.random() * 22,
+        life: 0,
+        maxLife: 0.38 + Math.random() * 0.2,
+        size: 3 + Math.random() * 4,
+        color: 'rgba(120, 210, 255, 0.35)',
+        gravity: 20,
+        kind: 'smoke'
       });
     }
   }
@@ -175,94 +273,112 @@ export class BattleArena {
   update(dt) {
     this.time += dt;
 
-    // Periodic ambient signal packets from coder to good robot
-    if (this.koWinner !== 'evil' && Math.random() < dt * 2.6) {
-      this.packets.push({ p: 0, speed: 0.95 + Math.random() * 0.35, boost: false });
+    if (this.koWinner) {
+      this.koTumbleT = Math.min(1, this.koTumbleT + dt * 2.4);
     }
 
-    // Idle mode occasional light sparring preview on Start Screen
-    if (this.mode === 'idle' && !this.action && Math.floor(this.time) > 0 && Math.random() < dt * 0.28) {
+    if (this.koWinner !== 'evil' && Math.random() < dt * 2.8) {
+      this.packets.push({ p: 0, speed: 1.0 + Math.random() * 0.35, boost: false });
+    }
+
+    // Dynamic sparring loop on Start Screen
+    if (this.mode === 'idle' && !this.action && Math.floor(this.time) > 0 && Math.random() < dt * 0.35) {
       const who = Math.random() < 0.62 ? 'good' : 'evil';
       this.triggerHit(who);
     }
 
-    // Update signal packets
     for (let i = this.packets.length - 1; i >= 0; i--) {
       this.packets[i].p += dt * this.packets[i].speed;
       if (this.packets[i].p >= 1) this.packets.splice(i, 1);
     }
 
-    // Update combat action
     if (this.action) {
+      const prevP = this.action.t / this.action.duration;
       this.action.t += dt;
-      const progress = this.action.t / this.action.duration;
-      const impactAt = this.action.kind === 'ko' ? 0.48 : 0.42;
+      const p = this.action.t / this.action.duration;
+      const impactAt = this.action.kind === 'ko' ? 0.46 : 0.40;
 
-      if (!this.action.impacted && progress >= impactAt) {
+      // Dash kickoff dust
+      if (prevP < 0.24 && p >= 0.24) {
+        const { goodX, evilX, groundY } = this.getLayout();
+        if (this.action.attacker === 'good') this.spawnDust(goodX, groundY, 1);
+        else this.spawnDust(evilX, groundY, -1);
+      }
+
+      if (!this.action.impacted && p >= impactAt) {
         this.action.impacted = true;
         const { goodX, evilX, groundY } = this.getLayout();
-        const targetX = this.action.attacker === 'good' ? evilX - 10 : goodX + 10;
-        const targetY = groundY - 46;
+        const isGood = this.action.attacker === 'good';
+        const targetX = isGood ? evilX - 10 : goodX + 10;
+        const targetY = groundY - 56;
 
         if (this.action.kind === 'ko') {
-          this.shake = 14;
-          if (this.action.attacker === 'good') {
+          this.shake = 16;
+          this.hitFlash = 0.35;
+          if (isGood) {
             this.evilHp = 0;
             this.koWinner = 'good';
-            this.spawnExplosion(targetX, targetY, '#00e5ff', '#ff9f1c', 65, true);
-            this.spawnExplosion(targetX + 12, targetY - 10, '#ff4d79', '#ffffff', 35, true);
-            this.bannerText = 'K.O.! EVIL MECH DEFEATED!';
+            this.koTumbleT = 0;
+            this.spawnExplosion(targetX, targetY, '#00e5ff', '#ff9f1c', 70, true);
+            this.spawnExplosion(targetX + 14, targetY - 12, '#ff4d79', '#ffffff', 38, true);
+            this.bannerText = 'K.O.! EVIL MECH DESTROYED!';
             this.bannerColor = '#00f5a0';
-            this.bannerTimer = 4.0;
+            this.bannerTimer = 4.2;
           } else {
             this.goodHp = 0;
             this.koWinner = 'evil';
-            this.spawnExplosion(targetX, targetY, '#ff4d79', '#ff9f1c', 65, true);
-            this.spawnExplosion(targetX - 10, targetY - 10, '#a855f7', '#ffffff', 35, true);
-            this.bannerText = 'K.O.! SYSTEM OVERRUN!';
+            this.koTumbleT = 0;
+            this.spawnExplosion(targetX, targetY, '#ff4d79', '#ff9f1c', 70, true);
+            this.spawnExplosion(targetX - 12, targetY - 12, '#a855f7', '#ffffff', 38, true);
+            this.bannerText = 'K.O.! GOOD MECH DOWN!';
             this.bannerColor = '#ff4d79';
-            this.bannerTimer = 4.0;
+            this.bannerTimer = 4.2;
           }
         } else {
-          this.shake = 7;
-          const isGood = this.action.attacker === 'good';
-          const moveLabel = this.action.kind === 'punch' ? 'CYBER PUNCH!' : 'POWER KICK!';
+          this.shake = 8;
+          this.hitFlash = 0.16;
+          const labels = {
+            cross: 'HYPER CROSS PUNCH!',
+            uppercut: 'PLASMA UPPERCUT!',
+            highkick: 'CYCLONE HIGH KICK!',
+            jumpkick: 'FLYING THRUSTER KICK!'
+          };
           this.spawnExplosion(
             targetX,
             targetY,
-            isGood ? '#00e5ff' : '#ff4d79',
+            isGood ? '#00e5ff' : '#ff3b6b',
             isGood ? '#00f5a0' : '#ffbe3b',
-            26,
+            30,
             false
           );
           if (this.mode !== 'idle') {
-            this.bannerText = isGood ? `⚡ ${moveLabel}` : `💥 ENEMY ${moveLabel}`;
+            this.bannerText = isGood ? `⚡ ${labels[this.action.kind]}` : `💥 ENEMY ${labels[this.action.kind]}`;
             this.bannerColor = isGood ? '#00f5a0' : '#ff4d79';
-            this.bannerTimer = 1.2;
+            this.bannerTimer = 1.25;
           }
         }
       }
 
-      if (progress >= 1) {
+      if (p >= 1) {
         this.action = null;
       }
     }
 
-    // Ongoing defeat smoke & sparks when a robot is knocked down
-    if (this.koWinner && Math.random() < dt * 7) {
+    // Ongoing defeat smoke & electrical sparks from downed mech
+    if (this.koWinner && this.koTumbleT >= 0.7 && Math.random() < dt * 8) {
       const { goodX, evilX, groundY } = this.getLayout();
-      const fx = this.koWinner === 'good' ? evilX + 10 : goodX - 10;
-      const fy = groundY - 12;
+      const fx = this.koWinner === 'good' ? evilX + 18 : goodX - 18;
+      const fy = groundY - 14;
       this.particles.push({
-        x: fx + (Math.random() - 0.5) * 44,
+        x: fx + (Math.random() - 0.5) * 54,
         y: fy,
-        vx: (Math.random() - 0.5) * 18,
-        vy: -22 - Math.random() * 26,
+        vx: (Math.random() - 0.5) * 20,
+        vy: -24 - Math.random() * 28,
         life: 0,
         maxLife: 0.9 + Math.random() * 0.5,
         size: 4 + Math.random() * 6,
-        color: Math.random() < 0.7 ? 'rgba(130, 155, 190, 0.42)' : '#ffbe3b',
-        gravity: -10,
+        color: Math.random() < 0.68 ? 'rgba(130, 155, 190, 0.42)' : '#ffbe3b',
+        gravity: -12,
         kind: 'smoke'
       });
     }
@@ -282,21 +398,26 @@ export class BattleArena {
       }
     }
 
-    if (this.shake > 0) {
-      this.shake = Math.max(0, this.shake - dt * 28);
+    // Update motion trails
+    for (let i = this.trails.length - 1; i >= 0; i--) {
+      this.trails[i].life += dt;
+      if (this.trails[i].life >= this.trails[i].maxLife) {
+        this.trails.splice(i, 1);
+      }
     }
-    if (this.bannerTimer > 0) {
-      this.bannerTimer = Math.max(0, this.bannerTimer - dt);
-    }
+
+    if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 30);
+    if (this.hitFlash > 0) this.hitFlash = Math.max(0, this.hitFlash - dt * 1.4);
+    if (this.bannerTimer > 0) this.bannerTimer = Math.max(0, this.bannerTimer - dt);
   }
 
   getLayout() {
     const w = this.width;
     const h = this.height;
     const splitX = Math.round(w * 0.37);
-    const groundY = h - 22;
+    const groundY = h - 18;
     const arenaW = w - splitX;
-    const goodX = splitX + Math.round(arenaW * 0.3);
+    const goodX = splitX + Math.round(arenaW * 0.28);
     const evilX = splitX + Math.round(arenaW * 0.72);
     return { w, h, splitX, groundY, goodX, evilX };
   }
@@ -312,22 +433,35 @@ export class BattleArena {
 
     // ---- Background ----
     const bgGrad = ctx.createLinearGradient(0, 0, w, h);
-    bgGrad.addColorStop(0, '#030b1d');
-    bgGrad.addColorStop(0.5, '#061534');
-    bgGrad.addColorStop(1, '#120722');
+    bgGrad.addColorStop(0, '#020918');
+    bgGrad.addColorStop(0.42, '#051432');
+    bgGrad.addColorStop(1, '#150622');
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle cyber grid on right arena floor
-    ctx.strokeStyle = 'rgba(0, 212, 255, 0.14)';
-    ctx.lineWidth = 1;
+    // Subtle radial spotlights behind each fighter
+    const goodSpot = ctx.createRadialGradient(goodX, groundY - 50, 8, goodX, groundY - 50, 95);
+    goodSpot.addColorStop(0, 'rgba(0, 184, 255, 0.16)');
+    goodSpot.addColorStop(1, 'transparent');
+    ctx.fillStyle = goodSpot;
+    ctx.fillRect(splitX, 0, w - splitX, h);
+
+    const evilSpot = ctx.createRadialGradient(evilX, groundY - 50, 8, evilX, groundY - 50, 95);
+    evilSpot.addColorStop(0, 'rgba(255, 59, 107, 0.14)');
+    evilSpot.addColorStop(1, 'transparent');
+    ctx.fillStyle = evilSpot;
+    ctx.fillRect(splitX, 0, w - splitX, h);
+
+    // Arena floor & perspective grid
+    ctx.strokeStyle = 'rgba(0, 212, 255, 0.22)';
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.moveTo(0, groundY);
     ctx.lineTo(w, groundY);
     ctx.stroke();
 
-    for (let gx = splitX + 20; gx < w; gx += 38) {
-      ctx.strokeStyle = 'rgba(0, 180, 255, 0.08)';
+    for (let gx = splitX + 18; gx < w; gx += 36) {
+      ctx.strokeStyle = 'rgba(0, 180, 255, 0.09)';
       ctx.beginPath();
       ctx.moveTo(gx, groundY);
       ctx.lineTo(gx - 18, h);
@@ -336,8 +470,8 @@ export class BattleArena {
 
     // Glowing vertical split divider
     const divGrad = ctx.createLinearGradient(splitX, 0, splitX, h);
-    divGrad.addColorStop(0, 'rgba(0, 229, 255, 0.1)');
-    divGrad.addColorStop(0.5, 'rgba(0, 229, 255, 0.75)');
+    divGrad.addColorStop(0, 'rgba(0, 229, 255, 0.12)');
+    divGrad.addColorStop(0.5, 'rgba(0, 229, 255, 0.8)');
     divGrad.addColorStop(1, 'rgba(0, 229, 255, 0.15)');
     ctx.strokeStyle = divGrad;
     ctx.lineWidth = 2;
@@ -346,61 +480,40 @@ export class BattleArena {
     ctx.lineTo(splitX, h - 6);
     ctx.stroke();
 
-    // ---- LEFT HALF: CYBER CODER AT DESK ----
-    this.drawCoderStation(ctx, splitX, groundY);
+    // ---- LEFT HALF: ARTICULATED CYBER CODER ----
+    const beamStart = this.drawArticulatedCoder(ctx, splitX, groundY);
 
-    // ---- CONTROL LINK BEAM (Coder Monitor -> Good Robot) ----
-    this.drawControlBeam(ctx, splitX - 24, groundY - 64, goodX - 8, groundY - 76);
+    // ---- COMPUTE DYNAMIC 3-PHASE POSES ----
+    const goodState = this.computeFighterState('good', goodX, evilX);
+    const evilState = this.computeFighterState('evil', goodX, evilX);
 
-    // ---- RIGHT HALF: ROBOTS ----
-    let goodOffsetX = 0;
-    let evilOffsetX = 0;
-    let goodPose = 'idle';
-    let evilPose = 'idle';
+    // ---- CONTROL SIGNAL BEAM (Monitor -> Good Robot Antenna) ----
+    this.drawControlBeam(ctx, beamStart.x, beamStart.y, goodState.x - 4, groundY - 94 + goodState.yOffset);
 
-    if (this.koWinner === 'good') {
-      goodPose = 'victory';
-      evilPose = 'defeated';
-    } else if (this.koWinner === 'evil') {
-      goodPose = 'defeated';
-      evilPose = 'victory';
-    } else if (this.action) {
-      const p = this.action.t / this.action.duration;
-      const dist = Math.max(40, evilX - goodX - 52);
-      const lunge = p < 0.45 ? Math.sin((p / 0.45) * (Math.PI / 2)) : Math.max(0, 1 - (p - 0.45) / 0.55);
+    // ---- MOTION TRAILS ----
+    this.drawTrails(ctx);
 
-      if (this.action.attacker === 'good') {
-        goodOffsetX = lunge * dist;
-        goodPose = this.action.kind === 'kick' ? 'kick' : 'punch';
-        if (this.action.impacted) {
-          evilPose = 'hurt';
-          evilOffsetX = Math.sin(Math.min(1, (p - 0.42) * 2.2) * Math.PI) * 22;
-        }
-      } else {
-        evilOffsetX = -lunge * dist;
-        evilPose = this.action.kind === 'kick' ? 'kick' : 'punch';
-        if (this.action.impacted) {
-          goodPose = 'hurt';
-          goodOffsetX = -Math.sin(Math.min(1, (p - 0.42) * 2.2) * Math.PI) * 22;
-        }
-      }
+    // ---- ARTICULATED ROBOTS ----
+    this.drawArticulatedMech(ctx, 'good', goodState, groundY);
+    this.drawArticulatedMech(ctx, 'evil', evilState, groundY);
+
+    // Brief impact flash overlay
+    if (this.hitFlash > 0.01) {
+      ctx.fillStyle = `rgba(255, 255, 255, ${this.hitFlash * 0.25})`;
+      ctx.fillRect(splitX, 0, w - splitX, h);
     }
 
-    this.drawGoodRobot(ctx, goodX + goodOffsetX, groundY, goodPose);
-    this.drawEvilRobot(ctx, evilX + evilOffsetX, groundY, evilPose);
-
-    // ---- HP HUD BARS (Quiz & Results modes) ----
+    // ---- HUD ----
     if (this.mode !== 'idle') {
       this.drawArenaHud(ctx, splitX, w);
     } else {
-      // Subtle section labels on Start Screen
       ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.fillStyle = 'rgba(102, 240, 255, 0.78)';
+      ctx.fillStyle = 'rgba(102, 240, 255, 0.8)';
       ctx.textAlign = 'left';
-      ctx.fillText('LIVE TERMINAL · CONTROLLING UNIT-01', 12, 18);
-      ctx.fillStyle = 'rgba(255, 130, 165, 0.85)';
+      ctx.fillText('LIVE TERMINAL · CONTROLLING UNIT-01', 12, 17);
+      ctx.fillStyle = 'rgba(255, 130, 165, 0.88)';
       ctx.textAlign = 'right';
-      ctx.fillText('MECH ARENA · GOOD VS EVIL', w - 12, 18);
+      ctx.fillText('MECH ARENA · GOOD VS EVIL', w - 12, 17);
     }
 
     // ---- PARTICLES ----
@@ -411,16 +524,16 @@ export class BattleArena {
       const alpha = Math.min(1, this.bannerTimer * 1.4);
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.font = '800 14px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.font = '800 13px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textAlign = 'center';
       const bx = splitX + (w - splitX) / 2;
-      const by = 46;
+      const by = 44;
       const tw = ctx.measureText(this.bannerText).width + 24;
-      ctx.fillStyle = 'rgba(2, 8, 22, 0.86)';
+      ctx.fillStyle = 'rgba(2, 8, 22, 0.88)';
       ctx.strokeStyle = this.bannerColor;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.roundRect(bx - tw / 2, by - 15, tw, 24, 12);
+      ctx.roundRect(bx - tw / 2, by - 14, tw, 23, 12);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = this.bannerColor;
@@ -431,131 +544,289 @@ export class BattleArena {
     ctx.restore();
   }
 
-  drawCoderStation(ctx, splitX, groundY) {
-    const cx = Math.min(splitX * 0.46, 155);
-    const deskY = groundY - 34;
+  /**
+   * Computes dynamic multi-phase kinematics (position, jump arc, torso lean,
+   * attack phase 0..1, hurt recoil, or KO tumble) for either fighter.
+   */
+  computeFighterState(side, goodBaseX, evilBaseX) {
+    const dir = side === 'good' ? 1 : -1;
+    const baseX = side === 'good' ? goodBaseX : evilBaseX;
+    const oppX = side === 'good' ? evilBaseX : goodBaseX;
+
+    const state = {
+      x: baseX,
+      yOffset: 0,
+      lean: 0,
+      pose: 'idle', // 'idle'|'windup'|'strike'|'recover'|'hurt'|'victory'|'defeated'
+      move: null,
+      strikePower: 0,
+      tumble: 0,
+      dir
+    };
+
+    if (this.koWinner) {
+      if (this.koWinner === side) {
+        state.pose = 'victory';
+      } else {
+        state.pose = 'defeated';
+        state.tumble = easeOutCubic(this.koTumbleT);
+        state.x = baseX - dir * (18 * state.tumble);
+      }
+      return state;
+    }
+
+    if (!this.action) return state;
+
+    const p = clamp(this.action.t / this.action.duration, 0, 1);
+    const isAttacker = this.action.attacker === side;
+    const move = this.action.kind;
+    const gap = Math.abs(oppX - baseX) - 56;
+
+    if (isAttacker) {
+      state.move = move;
+      const isJump = move === 'jumpkick' || move === 'ko';
+
+      if (p < 0.26) {
+        // Phase 1: Anticipation wind-up crouch
+        const wp = easeInOutQuad(p / 0.26);
+        state.pose = 'windup';
+        state.x = baseX - dir * (10 * wp);
+        state.yOffset = 7 * wp; // Crouch down
+        state.lean = -0.22 * wp;
+        state.strikePower = wp;
+      } else if (p < 0.52) {
+        // Phase 2: Explosive dash & strike!
+        const sp = easeOutCubic((p - 0.26) / 0.26);
+        state.pose = 'strike';
+        state.x = baseX + dir * (gap * sp);
+        state.yOffset = isJump ? -Math.sin(sp * Math.PI) * 34 : -Math.sin(sp * Math.PI) * 6;
+        state.lean = (move === 'uppercut' ? -0.1 : 0.28) * sp;
+        state.strikePower = sp;
+      } else {
+        // Phase 3: Follow-through & hop back to guard
+        const rp = easeInOutQuad((p - 0.52) / 0.48);
+        state.pose = 'recover';
+        state.x = baseX + dir * (gap * (1 - rp));
+        state.yOffset = -Math.sin(rp * Math.PI) * (isJump ? 18 : 8);
+        state.lean = 0.24 * (1 - rp);
+        state.strikePower = 1 - rp;
+      }
+    } else if (this.action.impacted) {
+      // Defender recoil whiplash
+      const impactAt = move === 'ko' ? 0.46 : 0.40;
+      const hp = clamp((p - impactAt) / (1 - impactAt), 0, 1);
+      const recoil = Math.sin(hp * Math.PI);
+      state.pose = 'hurt';
+      state.x = baseX - dir * (26 * recoil);
+      state.yOffset = -Math.sin(hp * Math.PI) * 6;
+      state.lean = -0.34 * recoil;
+      state.strikePower = recoil;
+    }
+
+    return state;
+  }
+
+  /**
+   * Draws the multi-jointed cyber coder seated at a glowing dual-monitor desk.
+   */
+  drawArticulatedCoder(ctx, splitX, groundY) {
+    const cx = Math.min(splitX * 0.48, 165);
+    const deskY = groundY - 40;
     const isBoost = this.action && this.action.attacker === 'good';
     const isHurt = (this.action && this.action.attacker === 'evil' && this.action.impacted) || this.koWinner === 'evil';
-
-    // Desk
-    ctx.fillStyle = '#0a1f44';
-    ctx.strokeStyle = 'rgba(0, 229, 255, 0.45)';
-    ctx.lineWidth = 1.5;
-    ctx.fillRect(cx - 26, deskY, 108, 7);
-    ctx.strokeRect(cx - 26, deskY, 108, 7);
-    ctx.fillStyle = '#061430';
-    ctx.fillRect(cx - 18, deskY + 7, 6, 27);
-    ctx.fillRect(cx + 68, deskY + 7, 6, 27);
-
-    // Glowing Monitor
-    const monX = cx + 22;
-    const monY = deskY - 42;
-    const screenColor = isHurt ? '#ff4d79' : isBoost ? '#00f5a0' : '#00e5ff';
-
-    ctx.fillStyle = '#040e24';
-    ctx.strokeStyle = screenColor;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.roundRect(monX, monY, 56, 36, 5);
-    ctx.fill();
-    ctx.stroke();
-
-    // Monitor stand
-    ctx.fillStyle = '#143264';
-    ctx.fillRect(monX + 24, monY + 36, 8, 6);
-
-    // Scrolling glowing code lines inside monitor
-    const scrollOffset = (this.time * (isBoost ? 34 : 16)) % 10;
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(monX + 4, monY + 4, 48, 28);
-    ctx.clip();
-    for (let i = 0; i < 5; i++) {
-      const ly = monY + 8 + i * 6 - (scrollOffset % 6);
-      const lw = 16 + ((i * 13 + Math.floor(this.time * 4)) % 28);
-      ctx.fillStyle = i % 2 === 0 ? screenColor : 'rgba(255, 255, 255, 0.65)';
-      ctx.fillRect(monX + 7, ly, lw, 2.2);
-    }
-    ctx.restore();
-
-    // Keyboard
-    ctx.fillStyle = '#102952';
-    ctx.fillRect(cx + 8, deskY - 4, 24, 4);
-    ctx.fillStyle = screenColor;
-    ctx.fillRect(cx + 10, deskY - 3, 20, 1.5);
-
-    // Chair
-    ctx.strokeStyle = '#1d447d';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(cx - 32, groundY);
-    ctx.lineTo(cx - 28, deskY + 4);
-    ctx.lineTo(cx - 10, deskY + 4);
-    ctx.moveTo(cx - 32, deskY - 24);
-    ctx.lineTo(cx - 28, deskY + 4);
-    ctx.stroke();
-
-    // Coder figure
-    const typeSpeed = isBoost ? 24 : 11;
-    const armBob = Math.sin(this.time * typeSpeed) * 3;
-    const headBob = Math.sin(this.time * 3.5) * 1.5;
     const celebrating = this.koWinner === 'good';
     const slumped = this.koWinner === 'evil';
 
-    // Torso (hoodie)
-    ctx.fillStyle = '#0c52b8';
-    ctx.strokeStyle = '#00e5ff';
-    ctx.lineWidth = 1.4;
+    const screenColor = isHurt ? '#ff4d79' : isBoost ? '#00f5a0' : '#00e5ff';
+
+    // Ergonomic cyber desk
+    ctx.fillStyle = '#091b3e';
+    ctx.strokeStyle = 'rgba(0, 229, 255, 0.45)';
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.roundRect(cx - 24, deskY - 28 + (slumped ? 8 : 0), 22, 30 - (slumped ? 6 : 0), 7);
+    ctx.roundRect(cx - 12, deskY, 108, 7, 3);
     ctx.fill();
     ctx.stroke();
 
-    // Head
-    const hx = cx - 12 + (slumped ? 8 : 0);
-    const hy = deskY - 41 + headBob + (slumped ? 12 : 0);
-    ctx.fillStyle = '#d7eeff';
+    // Desk legs
+    ctx.fillStyle = '#06132d';
+    ctx.fillRect(cx - 4, deskY + 7, 6, 33);
+    ctx.fillRect(cx + 80, deskY + 7, 6, 33);
+
+    // Main curved code monitor + secondary wireframe monitor
+    const monX = cx + 28;
+    const monY = deskY - 48;
+
+    // Back monitor (angled)
+    ctx.fillStyle = '#040e24';
+    ctx.strokeStyle = 'rgba(0, 184, 255, 0.6)';
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.arc(hx, hy, 10, 0, Math.PI * 2);
+    ctx.roundRect(monX + 34, monY + 6, 30, 28, 4);
+    ctx.fill();
+    ctx.stroke();
+    // Mini robot status waveform on side monitor
+    ctx.strokeStyle = screenColor;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    for (let sx = 0; sx < 22; sx += 4) {
+      const sy = monY + 20 + Math.sin(this.time * 8 + sx) * 5;
+      if (sx === 0) ctx.moveTo(monX + 38 + sx, sy);
+      else ctx.lineTo(monX + 38 + sx, sy);
+    }
+    ctx.stroke();
+
+    // Primary code monitor
+    ctx.fillStyle = '#030c20';
+    ctx.strokeStyle = screenColor;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(monX, monY, 44, 38, 5);
+    ctx.fill();
+    ctx.stroke();
+    // Stand
+    ctx.fillStyle = '#143366';
+    ctx.fillRect(monX + 18, monY + 38, 8, 10);
+    ctx.fillRect(monX + 10, deskY - 2, 24, 3);
+
+    // Scrolling syntax-highlighted code lines
+    const scroll = (this.time * (isBoost ? 38 : 18)) % 6;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(monX + 4, monY + 4, 36, 30);
+    ctx.clip();
+    for (let i = 0; i < 6; i++) {
+      const ly = monY + 6 + i * 6 - scroll;
+      const lw = 10 + ((i * 11 + Math.floor(this.time * 5)) % 22);
+      ctx.fillStyle = i % 3 === 0 ? screenColor : i % 3 === 1 ? '#a855f7' : 'rgba(230, 248, 255, 0.72)';
+      ctx.fillRect(monX + 6, ly, lw, 2);
+    }
+    ctx.restore();
+
+    // Mechanical backlit keyboard
+    ctx.fillStyle = '#0e244a';
+    ctx.fillRect(cx + 4, deskY - 4, 24, 4);
+    ctx.fillStyle = screenColor;
+    ctx.fillRect(cx + 6, deskY - 3, 20, 1.6);
+
+    // Cyber gaming chair
+    const chairX = cx - 44;
+    ctx.strokeStyle = '#193a70';
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(chairX + 6, groundY - 2);
+    ctx.lineTo(chairX + 16, deskY + 12);
+    ctx.lineTo(chairX + 36, deskY + 12);
+    ctx.moveTo(chairX + 6, deskY - 34);
+    ctx.lineTo(chairX + 14, deskY + 12);
+    ctx.stroke();
+
+    // ---- ARTICULATED CODER SKELETON ----
+    const hipX = cx - 26;
+    const hipY = deskY + 6;
+    const breath = Math.sin(this.time * 3.2) * 1.2;
+    const leanFwd = isBoost ? 0.16 : slumped ? 0.42 : isHurt ? -0.14 : 0.05;
+
+    // Legs (hip -> knee -> ankle -> shoe)
+    const leg = fkLimb(hipX, hipY, 20, 0.12, 22, Math.PI / 2 - 0.15);
+    drawArmoredSegment(ctx, leg.rx, leg.ry, leg.mx, leg.my, 5, 4, '#0c234d', '#1e4b8a');
+    drawJointPin(ctx, leg.mx, leg.my, 4, '#13356b', '#38bdf8');
+    drawArmoredSegment(ctx, leg.mx, leg.my, leg.ex, leg.ey, 4, 3.2, '#0a1c3d', '#1e4b8a');
+    // Sneaker
+    ctx.fillStyle = '#00e5ff';
+    ctx.beginPath();
+    ctx.roundRect(leg.ex - 3, leg.ey - 2, 13, 5, 2);
     ctx.fill();
 
-    // Cyber headset / visor
-    ctx.fillStyle = '#00e5ff';
-    ctx.fillRect(hx + 2, hy - 3, 8, 4);
+    // Spine & Torso (pelvis -> shoulder)
+    const spineAngle = -Math.PI / 2 + leanFwd;
+    const shoulderX = hipX + Math.cos(spineAngle) * (32 + breath);
+    const shoulderY = hipY + Math.sin(spineAngle) * (32 + breath);
+
+    // Back arm (typing)
+    const typePhase = this.time * (isBoost ? 28 : 13);
+    if (celebrating) {
+      const cheerL = fkLimb(shoulderX, shoulderY + 2, 17, -Math.PI * 0.78 + Math.sin(this.time * 10) * 0.12, 16, -Math.PI * 0.55);
+      drawArmoredSegment(ctx, cheerL.rx, cheerL.ry, cheerL.mx, cheerL.my, 4.2, 3.5, '#094399', '#00e5ff');
+      drawJointPin(ctx, cheerL.mx, cheerL.my, 3.2, '#0d5cc7', '#66f0ff');
+      drawArmoredSegment(ctx, cheerL.mx, cheerL.my, cheerL.ex, cheerL.ey, 3.4, 2.8, '#0b52b8', '#00e5ff');
+    } else {
+      const backArm = fkLimb(shoulderX + 3, shoulderY + 3, 17, 0.72 + Math.sin(typePhase) * 0.08, 17, -0.08 + Math.cos(typePhase) * 0.14);
+      drawArmoredSegment(ctx, backArm.rx, backArm.ry, backArm.mx, backArm.my, 4, 3.4, '#07357a', '#1d6bd4');
+      drawJointPin(ctx, backArm.mx, backArm.my, 3, '#0b4ca8', '#38bdf8');
+      drawArmoredSegment(ctx, backArm.mx, backArm.my, backArm.ex, backArm.ey, 3.2, 2.6, '#094399', '#38bdf8');
+    }
+
+    // Hoodie torso
+    drawArmoredSegment(ctx, hipX, hipY, shoulderX, shoulderY, 9.5, 11, '#0c4eb0', '#00e5ff', 'rgba(102, 240, 255, 0.55)');
+
+    // Neck + Head
+    const neckX = shoulderX + Math.cos(spineAngle) * 7;
+    const neckY = shoulderY + Math.sin(spineAngle) * 7;
+    drawArmoredSegment(ctx, shoulderX, shoulderY, neckX, neckY, 3.8, 3.5, '#c6e2f7', null);
+
+    const headX = neckX + Math.cos(spineAngle) * 10;
+    const headY = neckY + Math.sin(spineAngle) * 10;
+    ctx.fillStyle = '#dcefff';
+    ctx.beginPath();
+    ctx.arc(headX, headY, 9.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Stylized hair cap
+    ctx.fillStyle = '#0b1d3a';
+    ctx.beginPath();
+    ctx.arc(headX - 1, headY - 2, 9.5, Math.PI * 0.9, Math.PI * 2.05);
+    ctx.fill();
+
+    // Glowing AR coding visor + headset
+    ctx.fillStyle = screenColor;
+    ctx.beginPath();
+    ctx.roundRect(headX + 2, headY - 3, 8, 4.2, 1.5);
+    ctx.fill();
     ctx.strokeStyle = '#0077ff';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(hx, hy, 10.5, Math.PI * 1.1, Math.PI * 1.9);
+    ctx.arc(headX, headY, 10.5, Math.PI * 1.05, Math.PI * 1.9);
     ctx.stroke();
 
-    // Arms (typing rapidly, or raised in victory!)
-    ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 4.5;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
+    // Front arm (shoulder -> elbow -> wrist -> hand)
     if (celebrating) {
-      const cheer = Math.sin(this.time * 10) * 4;
-      ctx.moveTo(cx - 14, deskY - 22);
-      ctx.lineTo(cx - 28, deskY - 46 + cheer);
-      ctx.moveTo(cx - 6, deskY - 22);
-      ctx.lineTo(cx + 8, deskY - 48 - cheer);
+      const cheerR = fkLimb(shoulderX - 2, shoulderY + 3, 17, -Math.PI * 0.28 - Math.sin(this.time * 10) * 0.12, 16, -Math.PI * 0.45);
+      drawArmoredSegment(ctx, cheerR.rx, cheerR.ry, cheerR.mx, cheerR.my, 4.5, 3.6, '#0d5cc7', '#00e5ff');
+      drawJointPin(ctx, cheerR.mx, cheerR.my, 3.5, '#0b4ca8', '#00f5a0');
+      drawArmoredSegment(ctx, cheerR.mx, cheerR.my, cheerR.ex, cheerR.ey, 3.5, 2.8, '#1070eb', '#00e5ff');
+      ctx.fillStyle = '#dcefff';
+      ctx.beginPath();
+      ctx.arc(cheerR.ex, cheerR.ey, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (slumped) {
+      const slumpArm = fkLimb(shoulderX, shoulderY + 3, 16, 1.05, 14, -0.45);
+      drawArmoredSegment(ctx, slumpArm.rx, slumpArm.ry, slumpArm.mx, slumpArm.my, 4.4, 3.5, '#0c52b8', '#38bdf8');
+      drawJointPin(ctx, slumpArm.mx, slumpArm.my, 3.2, '#0a3e8c', '#38bdf8');
+      drawArmoredSegment(ctx, slumpArm.mx, slumpArm.my, slumpArm.ex, slumpArm.ey, 3.4, 2.6, '#0c52b8', '#38bdf8');
     } else {
-      ctx.moveTo(cx - 8, deskY - 20);
-      ctx.lineTo(cx + 12, deskY - 6 + armBob);
-      ctx.moveTo(cx - 14, deskY - 18);
-      ctx.lineTo(cx + 18, deskY - 6 - armBob);
+      const frontArm = fkLimb(shoulderX - 2, shoulderY + 4, 17, 0.88 - Math.sin(typePhase) * 0.09, 18, -0.14 - Math.cos(typePhase) * 0.15);
+      drawArmoredSegment(ctx, frontArm.rx, frontArm.ry, frontArm.mx, frontArm.my, 4.5, 3.6, '#0e63d6', '#00e5ff');
+      drawJointPin(ctx, frontArm.mx, frontArm.my, 3.4, '#094399', '#00e5ff');
+      drawArmoredSegment(ctx, frontArm.mx, frontArm.my, frontArm.ex, frontArm.ey, 3.5, 2.7, '#1377f5', '#66f0ff');
+      ctx.fillStyle = '#dcefff';
+      ctx.beginPath();
+      ctx.arc(frontArm.ex, frontArm.ey, 3, 0, Math.PI * 2);
+      ctx.fill();
     }
-    ctx.stroke();
+
+    return { x: monX + 42, y: monY + 14 };
   }
 
   drawControlBeam(ctx, x1, y1, x2, y2) {
     if (this.koWinner === 'evil') return;
     const isBoost = this.action && this.action.attacker === 'good';
     const midX = (x1 + x2) / 2;
-    const midY = Math.min(y1, y2) - 26;
+    const midY = Math.min(y1, y2) - 24;
 
     ctx.save();
-    ctx.strokeStyle = isBoost ? 'rgba(0, 245, 160, 0.55)' : 'rgba(0, 229, 255, 0.28)';
+    ctx.strokeStyle = isBoost ? 'rgba(0, 245, 160, 0.6)' : 'rgba(0, 229, 255, 0.3)';
     ctx.lineWidth = isBoost ? 2.4 : 1.3;
     ctx.setLineDash([5, 5]);
     ctx.beginPath();
@@ -564,304 +835,414 @@ export class BattleArena {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Moving data packets along the curve
     for (const pkt of this.packets) {
       const t = pkt.p;
       const inv = 1 - t;
       const px = inv * inv * x1 + 2 * inv * t * midX + t * t * x2;
       const py = inv * inv * y1 + 2 * inv * t * midY + t * t * y2;
       ctx.beginPath();
-      ctx.arc(px, py, pkt.boost ? 4 : 2.6, 0, Math.PI * 2);
+      ctx.arc(px, py, pkt.boost ? 4.2 : 2.6, 0, Math.PI * 2);
       ctx.fillStyle = pkt.boost ? '#00f5a0' : '#00e5ff';
       ctx.fill();
     }
     ctx.restore();
   }
 
-  drawGoodRobot(ctx, x, groundY, pose) {
+  /**
+   * Draws an articulated multi-jointed Mech (Good or Evil) with full kinematics:
+   * pelvis, waist, chest, shoulder pauldrons, elbows, fists, hips, knees, boots.
+   */
+  drawArticulatedMech(ctx, side, state, groundY) {
+    const isGood = side === 'good';
+    const dir = state.dir; // +1 faces right, -1 faces left
+    const defeated = state.pose === 'defeated';
+
+    const pal = isGood
+      ? {
+          armorDark: defeated ? '#142640' : '#072454',
+          armorMid: defeated ? '#1d375c' : '#0c4fb5',
+          armorLight: defeated ? '#2a4a75' : '#1b7cff',
+          glow: defeated ? '#48688f' : '#00e5ff',
+          energy: '#00f5a0',
+          joint: '#041430'
+        }
+      : {
+          armorDark: defeated ? '#2c1724' : '#26081d',
+          armorMid: defeated ? '#422033' : '#570e36',
+          armorLight: defeated ? '#592c44' : '#8c174f',
+          glow: defeated ? '#734457' : '#ff3b6b',
+          energy: '#ffbe3b',
+          joint: '#170412'
+        };
+
+    // Ground shadow
     ctx.save();
-    const bob = pose === 'defeated' ? 0 : Math.sin(this.time * 5.2) * 3;
-
-    if (pose === 'defeated') {
-      // Lying flat on the arena floor defeated!
-      ctx.translate(x - 10, groundY - 11);
-      ctx.rotate(-Math.PI / 2 + 0.08);
-    } else {
-      ctx.translate(x, groundY - 46 + bob);
-      if (pose === 'hurt') ctx.rotate(-0.18);
-    }
-
-    const primary = pose === 'defeated' ? '#1c3b63' : '#0b66e4';
-    const glow = pose === 'defeated' ? '#4f709c' : '#00e5ff';
-
-    // Legs
-    ctx.strokeStyle = primary;
-    ctx.lineWidth = 7;
-    ctx.lineCap = 'round';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
     ctx.beginPath();
-    ctx.moveTo(-8, 18);
-    ctx.lineTo(-12, 42);
-    if (pose === 'kick') {
-      ctx.moveTo(8, 18);
-      ctx.lineTo(36, 4); // Big flying kick!
+    ctx.ellipse(state.x, groundY, defeated ? 38 : 26, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    const bob = defeated ? 0 : Math.sin(this.time * 5.6 + (isGood ? 0 : 1.5)) * 2.6;
+
+    // Position pelvis in local facing space (mirror X for Evil Mech so angles stay symmetric!)
+    if (defeated) {
+      const fallAngle = -Math.PI / 2 * state.tumble;
+      const fallY = lerp(groundY - 46, groundY - 12, state.tumble);
+      ctx.translate(state.x, fallY);
+      ctx.scale(dir, 1);
+      ctx.rotate(fallAngle);
     } else {
-      ctx.moveTo(8, 18);
-      ctx.lineTo(13, 42);
+      ctx.translate(state.x, groundY - 46 + state.yOffset + bob);
+      ctx.scale(dir, 1);
     }
+
+    // ---- JOINT ANGLES (in local space where +X is forward, +Y is down) ----
+    const t = this.time;
+    const p = state.strikePower;
+
+    // Default martial-arts fighting stance
+    let torsoAngle = -Math.PI / 2 + 0.08 + state.lean;
+    let backHip = 2.05 + Math.sin(t * 4) * 0.04;
+    let backKnee = 1.62;
+    let frontHip = 1.15 - Math.sin(t * 4) * 0.04;
+    let frontKnee = 1.52;
+
+    let backSh = 0.85 + Math.sin(t * 5.6) * 0.08;
+    let backElb = -0.55;
+    let frontSh = 1.15 - Math.sin(t * 5.6) * 0.08;
+    let frontElb = -0.75;
+
+    let strikeGlowFist = false;
+    let strikeGlowFoot = false;
+
+    if (state.pose === 'windup') {
+      if (state.move === 'highkick' || state.move === 'jumpkick' || state.move === 'ko') {
+        // Coil front leg up & pull arms back for huge kick/KO!
+        frontHip = 0.25 - p * 0.35;
+        frontKnee = 2.25;
+        backHip = 1.95;
+        backKnee = 1.35;
+        frontSh = 1.65;
+        frontElb = 0.2;
+        backSh = 2.2;
+        backElb = 1.4;
+      } else {
+        // Cock front/back fist far behind shoulder for punch/uppercut
+        frontSh = 2.55;
+        frontElb = 1.85;
+        backSh = 0.6;
+        backElb = -0.8;
+        frontHip = 1.0;
+        frontKnee = 1.72;
+      }
+    } else if (state.pose === 'strike') {
+      if (state.move === 'cross') {
+        // Full-extension power cross punch!
+        frontSh = -0.06;
+        frontElb = -0.02;
+        backSh = 2.1;
+        backElb = 1.1;
+        frontHip = 0.92;
+        frontKnee = 1.48;
+        backHip = 2.25;
+        backKnee = 2.05;
+        strikeGlowFist = true;
+      } else if (state.move === 'uppercut') {
+        // Rising plasma uppercut!
+        frontSh = -0.65;
+        frontElb = -1.25;
+        backSh = 1.9;
+        backElb = 1.0;
+        frontHip = 1.05;
+        frontKnee = 1.35;
+        strikeGlowFist = true;
+      } else if (state.move === 'highkick' || state.move === 'jumpkick' || state.move === 'ko') {
+        // Explosive extended high/flying kick!
+        torsoAngle = -Math.PI / 2 - 0.32;
+        frontHip = -0.32;
+        frontKnee = -0.25;
+        backHip = state.move === 'highkick' ? 1.65 : 2.15;
+        backKnee = state.move === 'highkick' ? 1.55 : 2.65;
+        frontSh = 1.85;
+        frontElb = 0.9;
+        backSh = 2.4;
+        backElb = 1.7;
+        strikeGlowFoot = true;
+      }
+    } else if (state.pose === 'hurt') {
+      frontSh = -0.45;
+      frontElb = -0.9;
+      backSh = 2.4;
+      backElb = 1.6;
+      frontHip = 1.28;
+      frontKnee = 1.75;
+    } else if (state.pose === 'victory') {
+      const cheer = Math.sin(t * 9) * 0.16;
+      frontSh = -1.1 + cheer;
+      frontElb = -1.55 + cheer;
+      backSh = -2.0 - cheer;
+      backElb = -1.65 - cheer;
+    } else if (defeated) {
+      frontSh = 0.4;
+      frontElb = 0.95;
+      backSh = 2.4;
+      backElb = 1.9;
+      frontHip = 1.35;
+      frontKnee = 1.85;
+      backHip = 1.75;
+      backKnee = 1.45;
+    }
+
+    // ---- TORSO KINEMATICS ----
+    const pelvisX = 0;
+    const pelvisY = 0;
+    const chestX = pelvisX + Math.cos(torsoAngle) * 28;
+    const chestY = pelvisY + Math.sin(torsoAngle) * 28;
+    const neckX = chestX + Math.cos(torsoAngle) * 8;
+    const neckY = chestY + Math.sin(torsoAngle) * 8;
+
+    // ---- 1. BACK LEG (hip -> knee -> ankle -> boot) ----
+    const bLeg = fkLimb(pelvisX - 4, pelvisY + 4, 21, backHip, 21, backKnee);
+    drawArmoredSegment(ctx, bLeg.rx, bLeg.ry, bLeg.mx, bLeg.my, 5.5, 4.5, pal.armorDark, pal.glow);
+    drawJointPin(ctx, bLeg.mx, bLeg.my, 4.2, pal.joint, pal.glow);
+    drawArmoredSegment(ctx, bLeg.mx, bLeg.my, bLeg.ex, bLeg.ey, 4.6, 3.8, pal.armorDark, pal.glow);
+    // Boot
+    ctx.fillStyle = pal.armorMid;
+    ctx.strokeStyle = pal.glow;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(bLeg.ex - 5, bLeg.ey - 2, 15, 6, 2);
+    ctx.fill();
     ctx.stroke();
 
-    // Glowing boots
-    ctx.fillStyle = glow;
-    if (pose === 'kick') {
+    // ---- 2. BACK ARM (shoulder -> elbow -> gauntlet) ----
+    const bArm = fkLimb(chestX - 4, chestY + 2, 18, backSh, 18, backElb);
+    drawArmoredSegment(ctx, bArm.rx, bArm.ry, bArm.mx, bArm.my, 4.6, 3.8, pal.armorDark, pal.glow);
+    drawJointPin(ctx, bArm.mx, bArm.my, 3.8, pal.joint, pal.glow);
+    drawArmoredSegment(ctx, bArm.mx, bArm.my, bArm.ex, bArm.ey, 4.2, 3.6, pal.armorMid, pal.glow);
+    drawJointPin(ctx, bArm.ex, bArm.ey, 4.5, pal.armorLight, pal.glow);
+
+    // ---- 3. PELVIS, WAIST PISTON & SCULPTED CHEST ARMOR ----
+    // Waist hydraulic core
+    drawArmoredSegment(ctx, pelvisX, pelvisY, chestX, chestY, 7.5, 11.5, pal.armorDark, pal.glow);
+    // Pelvis plate
+    ctx.fillStyle = pal.armorMid;
+    ctx.strokeStyle = pal.glow;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.roundRect(pelvisX - 11, pelvisY - 4, 22, 11, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    // Sculpted chest plate
+    ctx.save();
+    ctx.translate(chestX, chestY);
+    ctx.rotate(torsoAngle + Math.PI / 2);
+    ctx.fillStyle = pal.armorMid;
+    ctx.strokeStyle = pal.glow;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    if (isGood) {
+      ctx.moveTo(-16, -8);
+      ctx.lineTo(16, -8);
+      ctx.lineTo(13, 14);
+      ctx.lineTo(-13, 14);
+    } else {
+      // Spiky angular villain chest
+      ctx.moveTo(-21, -10);
+      ctx.lineTo(-12, -16);
+      ctx.lineTo(12, -16);
+      ctx.lineTo(21, -10);
+      ctx.lineTo(14, 15);
+      ctx.lineTo(-14, 15);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Glowing Reactor Core
+    ctx.beginPath();
+    if (isGood) {
+      ctx.arc(2, 2, 5.5, 0, Math.PI * 2);
+    } else {
+      ctx.moveTo(2, -4);
+      ctx.lineTo(8, 2);
+      ctx.lineTo(2, 8);
+      ctx.lineTo(-4, 2);
+      ctx.closePath();
+    }
+    ctx.fillStyle = defeated ? '#2d3b52' : pal.glow;
+    ctx.fill();
+    ctx.restore();
+
+    // ---- 4. NECK & HEAD ----
+    drawArmoredSegment(ctx, chestX, chestY, neckX, neckY, 4.2, 3.6, pal.joint, pal.glow);
+    ctx.save();
+    ctx.translate(neckX, neckY - 7);
+    ctx.rotate((torsoAngle + Math.PI / 2) * 0.5);
+
+    ctx.fillStyle = pal.armorMid;
+    ctx.strokeStyle = pal.glow;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.roundRect(-12, -10, 24, 18, isGood ? 6 : 3);
+    ctx.fill();
+    ctx.stroke();
+
+    if (isGood) {
+      // Signal receiver antenna
       ctx.beginPath();
-      ctx.arc(38, 3, 6, 0, Math.PI * 2);
+      ctx.moveTo(-4, -10);
+      ctx.lineTo(-6, -20);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(-6, -21, 2.8, 0, Math.PI * 2);
+      ctx.fillStyle = defeated ? '#475569' : '#00f5a0';
+      ctx.fill();
+    } else {
+      // Villain horns
+      ctx.fillStyle = pal.glow;
+      ctx.beginPath();
+      ctx.moveTo(-9, -10); ctx.lineTo(-15, -21); ctx.lineTo(-3, -10);
+      ctx.moveTo(7, -10); ctx.lineTo(14, -20); ctx.lineTo(2, -10);
       ctx.fill();
     }
 
-    // Torso
-    ctx.fillStyle = '#072452';
-    ctx.strokeStyle = glow;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.roundRect(-17, -14, 34, 34, 8);
-    ctx.fill();
-    ctx.stroke();
-
-    // Glowing cyan chest core
-    ctx.beginPath();
-    ctx.arc(0, 3, 6.5, 0, Math.PI * 2);
-    ctx.fillStyle = pose === 'defeated' ? '#253954' : '#00e5ff';
-    ctx.fill();
-
-    // Head + Antenna receiving coder signal
-    ctx.fillStyle = '#0a2d66';
-    ctx.strokeStyle = glow;
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.roundRect(-14, -36, 28, 20, 6);
-    ctx.fill();
-    ctx.stroke();
-
-    // Antenna
-    ctx.beginPath();
-    ctx.moveTo(0, -36);
-    ctx.lineTo(0, -45);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(0, -46, 3, 0, Math.PI * 2);
-    ctx.fillStyle = pose === 'defeated' ? '#475569' : '#00f5a0';
-    ctx.fill();
-
-    // Eyes / Visor
-    if (pose === 'defeated') {
-      ctx.strokeStyle = '#ff4d79';
+    // Visor / Eyes
+    if (defeated) {
+      ctx.strokeStyle = isGood ? '#ff4d79' : '#ffbe3b';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(-7, -29); ctx.lineTo(-2, -24);
-      ctx.moveTo(-2, -29); ctx.lineTo(-7, -24);
-      ctx.moveTo(3, -29); ctx.lineTo(8, -24);
-      ctx.moveTo(8, -29); ctx.lineTo(3, -24);
+      ctx.moveTo(0, -4); ctx.lineTo(6, 2);
+      ctx.moveTo(6, -4); ctx.lineTo(0, 2);
       ctx.stroke();
-    } else {
+    } else if (isGood) {
       ctx.fillStyle = '#00e5ff';
-      ctx.fillRect(-8, -29, 18, 6);
+      ctx.beginPath();
+      ctx.roundRect(-2, -4, 13, 5.5, 2);
+      ctx.fill();
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(-4, -28, 5, 3);
-      ctx.fillRect(4, -28, 5, 3);
-    }
-
-    // Arms
-    ctx.strokeStyle = primary;
-    ctx.lineWidth = 6.5;
-    ctx.beginPath();
-    if (pose === 'punch') {
-      ctx.moveTo(-14, -6);
-      ctx.lineTo(-22, 10);
-      ctx.moveTo(14, -6);
-      ctx.lineTo(42, -6); // Big punch!
-    } else if (pose === 'victory') {
-      const wave = Math.sin(this.time * 9) * 4;
-      ctx.moveTo(-14, -6);
-      ctx.lineTo(-26, -32 + wave);
-      ctx.moveTo(14, -6);
-      ctx.lineTo(26, -34 - wave);
+      ctx.fillRect(4, -3, 5, 2.5);
     } else {
-      ctx.moveTo(-14, -6);
-      ctx.lineTo(-20, 12);
-      ctx.moveTo(14, -6);
-      ctx.lineTo(24, 2);
+      ctx.fillStyle = '#ff2a5f';
+      ctx.beginPath();
+      ctx.moveTo(-1, -5);
+      ctx.lineTo(11, -2);
+      ctx.lineTo(10, 2);
+      ctx.lineTo(0, 0);
+      ctx.closePath();
+      ctx.fill();
     }
+    ctx.restore();
+
+    // ---- 5. FRONT LEG (hip -> knee -> ankle -> thruster boot) ----
+    const fLeg = fkLimb(pelvisX + 4, pelvisY + 4, 22, frontHip, 22, frontKnee);
+    drawArmoredSegment(ctx, fLeg.rx, fLeg.ry, fLeg.mx, fLeg.my, 6, 4.8, pal.armorMid, pal.glow, 'rgba(255,255,255,0.22)');
+    drawJointPin(ctx, fLeg.mx, fLeg.my, 4.5, pal.joint, pal.glow);
+    drawArmoredSegment(ctx, fLeg.mx, fLeg.my, fLeg.ex, fLeg.ey, 5, 4, pal.armorLight, pal.glow);
+
+    // Thruster Boot
+    ctx.fillStyle = strikeGlowFoot ? pal.energy : pal.armorMid;
+    ctx.strokeStyle = pal.glow;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(fLeg.ex - 5, fLeg.ey - 3, 16, 7, 2.5);
+    ctx.fill();
     ctx.stroke();
 
-    // Glowing fist on punch
-    if (pose === 'punch') {
+    if (strikeGlowFoot) {
+      // Glowing energy kick impact flare & motion trail
       ctx.beginPath();
-      ctx.arc(44, -6, 6.5, 0, Math.PI * 2);
-      ctx.fillStyle = '#00f5a0';
+      ctx.arc(fLeg.ex + 6, fLeg.ey, 11, 0, Math.PI * 2);
+      ctx.fillStyle = isGood ? 'rgba(0, 245, 160, 0.35)' : 'rgba(255, 59, 107, 0.4)';
       ctx.fill();
+      this.trails.push({
+        x: state.x + dir * (fLeg.ex + 6),
+        y: groundY - 46 + state.yOffset + bob + fLeg.ey,
+        r: 9,
+        color: isGood ? '#00e5ff' : '#ff3b6b',
+        life: 0,
+        maxLife: 0.16
+      });
+    }
+
+    // ---- 6. FRONT ARM (shoulder pauldron -> bicep -> elbow -> gauntlet -> fist) ----
+    const fArm = fkLimb(chestX + 2, chestY + 2, 19, frontSh, 19, frontElb);
+    drawArmoredSegment(ctx, fArm.rx, fArm.ry, fArm.mx, fArm.my, 5.2, 4.2, pal.armorMid, pal.glow, 'rgba(255,255,255,0.22)');
+    drawJointPin(ctx, fArm.mx, fArm.my, 4.2, pal.joint, pal.glow);
+    drawArmoredSegment(ctx, fArm.mx, fArm.my, fArm.ex, fArm.ey, 4.8, 4.0, pal.armorLight, pal.glow);
+
+    // Shoulder Pauldron cap
+    drawJointPin(ctx, fArm.rx, fArm.ry, 6.2, pal.armorLight, pal.glow);
+
+    // Articulated Fist / Gauntlet
+    ctx.beginPath();
+    ctx.arc(fArm.ex, fArm.ey, strikeGlowFist ? 7 : 5.2, 0, Math.PI * 2);
+    ctx.fillStyle = strikeGlowFist ? pal.energy : pal.armorLight;
+    ctx.fill();
+    ctx.strokeStyle = pal.glow;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    if (strikeGlowFist) {
+      ctx.beginPath();
+      ctx.arc(fArm.ex, fArm.ey, 12, 0, Math.PI * 2);
+      ctx.fillStyle = isGood ? 'rgba(0, 245, 160, 0.35)' : 'rgba(255, 59, 107, 0.4)';
+      ctx.fill();
+      this.trails.push({
+        x: state.x + dir * fArm.ex,
+        y: groundY - 46 + state.yOffset + bob + fArm.ey,
+        r: 9,
+        color: isGood ? '#00f5a0' : '#ff3b6b',
+        life: 0,
+        maxLife: 0.16
+      });
     }
 
     ctx.restore();
   }
 
-  drawEvilRobot(ctx, x, groundY, pose) {
-    ctx.save();
-    const bob = pose === 'defeated' ? 0 : Math.sin(this.time * 5.2 + 1.4) * 3;
-
-    if (pose === 'defeated') {
-      // Lying flat on the arena floor defeated!
-      ctx.translate(x + 12, groundY - 11);
-      ctx.rotate(Math.PI / 2 - 0.08);
-    } else {
-      ctx.translate(x, groundY - 48 + bob);
-      if (pose === 'hurt') ctx.rotate(0.2);
-    }
-
-    const armor = pose === 'defeated' ? '#3a1e2e' : '#3d0c2e';
-    const edge = pose === 'defeated' ? '#7a455a' : '#ff3b6b';
-
-    // Legs
-    ctx.strokeStyle = '#5c1438';
-    ctx.lineWidth = 7.5;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(8, 19);
-    ctx.lineTo(13, 44);
-    if (pose === 'kick') {
-      ctx.moveTo(-8, 19);
-      ctx.lineTo(-38, 4); // Evil kick!
-    } else {
-      ctx.moveTo(-8, 19);
-      ctx.lineTo(-13, 44);
-    }
-    ctx.stroke();
-
-    if (pose === 'kick') {
+  drawTrails(ctx) {
+    for (const tr of this.trails) {
+      const alpha = Math.max(0, 1 - tr.life / tr.maxLife) * 0.45;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = tr.color;
       ctx.beginPath();
-      ctx.arc(-40, 3, 6.5, 0, Math.PI * 2);
-      ctx.fillStyle = '#ff3b6b';
+      ctx.arc(tr.x, tr.y, tr.r * (1 - tr.life / tr.maxLife * 0.4), 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
     }
-
-    // Spiky evil shoulders + heavy torso
-    ctx.fillStyle = armor;
-    ctx.strokeStyle = edge;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(-24, -14);
-    ctx.lineTo(-18, -22);
-    ctx.lineTo(18, -22);
-    ctx.lineTo(24, -14);
-    ctx.lineTo(17, 22);
-    ctx.lineTo(-17, 22);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Menacing crimson core
-    ctx.beginPath();
-    ctx.moveTo(0, -4);
-    ctx.lineTo(8, 4);
-    ctx.lineTo(0, 12);
-    ctx.lineTo(-8, 4);
-    ctx.closePath();
-    ctx.fillStyle = pose === 'defeated' ? '#4a2535' : '#ff3b6b';
-    ctx.fill();
-
-    // Horned evil head
-    ctx.fillStyle = '#290822';
-    ctx.strokeStyle = edge;
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.roundRect(-15, -40, 30, 20, 4);
-    ctx.fill();
-    ctx.stroke();
-
-    // Horns
-    ctx.beginPath();
-    ctx.moveTo(-12, -40); ctx.lineTo(-18, -50); ctx.lineTo(-6, -40);
-    ctx.moveTo(12, -40); ctx.lineTo(18, -50); ctx.lineTo(6, -40);
-    ctx.fillStyle = edge;
-    ctx.fill();
-
-    // Angry slanted red eyes (or X-eyes when defeated)
-    if (pose === 'defeated') {
-      ctx.strokeStyle = '#ffbe3b';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(-8, -33); ctx.lineTo(-3, -28);
-      ctx.moveTo(-3, -33); ctx.lineTo(-8, -28);
-      ctx.moveTo(3, -33); ctx.lineTo(8, -28);
-      ctx.moveTo(8, -33); ctx.lineTo(3, -28);
-      ctx.stroke();
-    } else {
-      ctx.fillStyle = '#ff2a5f';
-      ctx.beginPath();
-      ctx.moveTo(-10, -33); ctx.lineTo(-2, -29); ctx.lineTo(-10, -27); ctx.closePath();
-      ctx.moveTo(10, -33); ctx.lineTo(2, -29); ctx.lineTo(10, -27); ctx.closePath();
-      ctx.fill();
-    }
-
-    // Arms
-    ctx.strokeStyle = '#6e1640';
-    ctx.lineWidth = 7;
-    ctx.beginPath();
-    if (pose === 'punch') {
-      ctx.moveTo(16, -6);
-      ctx.lineTo(24, 10);
-      ctx.moveTo(-16, -6);
-      ctx.lineTo(-44, -6); // Big evil punch!
-    } else if (pose === 'victory') {
-      const stomp = Math.sin(this.time * 8) * 4;
-      ctx.moveTo(-16, -6);
-      ctx.lineTo(-28, -32 + stomp);
-      ctx.moveTo(16, -6);
-      ctx.lineTo(28, -32 - stomp);
-    } else {
-      ctx.moveTo(16, -6);
-      ctx.lineTo(22, 12);
-      ctx.moveTo(-16, -6);
-      ctx.lineTo(-25, 2);
-    }
-    ctx.stroke();
-
-    if (pose === 'punch') {
-      ctx.beginPath();
-      ctx.arc(-46, -6, 7, 0, Math.PI * 2);
-      ctx.fillStyle = '#ff3b6b';
-      ctx.fill();
-    }
-
-    ctx.restore();
   }
 
   drawArenaHud(ctx, splitX, w) {
     const pad = 14;
     const arenaW = w - splitX;
-    const barW = Math.min(145, Math.floor((arenaW - 56) / 2));
+    const barW = Math.min(148, Math.floor((arenaW - 56) / 2));
     const barH = 8;
     const y = 20;
 
-    // Coder label on left
     ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillStyle = 'rgba(102, 240, 255, 0.78)';
+    ctx.fillStyle = 'rgba(102, 240, 255, 0.8)';
     ctx.textAlign = 'left';
-    ctx.fillText('PLAYER TERMINAL', 12, 18);
+    ctx.fillText('PLAYER TERMINAL', 12, 17);
 
-    // Good Robot HP
+    // Good Mech HP
     const gx = splitX + pad;
     ctx.fillStyle = '#66f0ff';
-    ctx.fillText('GOOD MECH', gx, y - 5);
+    ctx.fillText('GOOD MECH · UNIT-01', gx, y - 5);
     ctx.fillStyle = 'rgba(0, 119, 255, 0.25)';
     ctx.fillRect(gx, y, barW, barH);
     ctx.fillStyle = '#00e5ff';
     ctx.fillRect(gx, y, (this.goodHp / 100) * barW, barH);
 
-    // Evil Robot HP
+    // Evil Mech HP
     const ex = w - pad - barW;
     ctx.fillStyle = '#ff809f';
     ctx.textAlign = 'right';
-    ctx.fillText('EVIL MECH', w - pad, y - 5);
+    ctx.fillText('EVIL MECH · VEX-9', w - pad, y - 5);
     ctx.fillStyle = 'rgba(255, 77, 121, 0.22)';
     ctx.fillRect(ex, y, barW, barH);
     const evilFill = (this.evilHp / 100) * barW;
